@@ -36,7 +36,7 @@ public sealed class ToolsArtifactIntegrationTests
         {
             var adapter = new TelegramProductionAdapter(engine, messenger);
             var response = await adapter.HandleMappedUpdateAsync(new TelegramUpdate(42, "1001", "/barcode code128 HOMELYNX-42", 11), 11);
-            Assert.Contains("barcode", response, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("kod kreskowy", response, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(messenger.Documents, document => document.FileName == "barcode.svg" && document.Size > 100);
         }
         finally

@@ -15,14 +15,14 @@ public sealed class TorrentMoreResultsHandler : ICapabilityHandler
         var conversation = TorrentSearchContext.Resolve(context);
         if (!TorrentSearchConversationState.TryGet(conversation, out var session))
         {
-            return Task.FromResult(new CapabilityResult(Success: false, Message: "No active torrent search session."));
+            return Task.FromResult(new CapabilityResult(Success: false, Message: "Brak aktywnego wyszukiwania. Zacznij od /search."));
         }
 
         var nextPage = session.Page + 1;
         var page = TorrentSearchConversationState.GetPage(conversation, nextPage);
         if (page.Count == 0)
         {
-            return Task.FromResult(new CapabilityResult(Success: false, Message: "No more search results."));
+            return Task.FromResult(new CapabilityResult(Success: false, Message: "Nie ma więcej wyników."));
         }
 
         TorrentSearchConversationState.SetPage(conversation, nextPage);
@@ -50,7 +50,7 @@ public sealed class TorrentSelectResultHandler : ICapabilityHandler
         var conversation = TorrentSearchContext.Resolve(context);
         if (!TorrentSearchConversationState.TryGet(conversation, out var session))
         {
-            return new CapabilityResult(Success: false, Message: "No active torrent search session.");
+            return new CapabilityResult(Success: false, Message: "Brak aktywnego wyszukiwania. Zacznij od /search.");
         }
 
         var index = GetInt(parameters, "index") ?? GetInt(parameters, "number");
@@ -61,7 +61,7 @@ public sealed class TorrentSelectResultHandler : ICapabilityHandler
 
         if (!TorrentSearchDisplay.TrySelectGlobalIndex(index.Value, session.Page, session.PageSize, session.Results.Count, out var globalIndex))
         {
-            return new CapabilityResult(Success: false, Message: $"Index {index} is out of range (use displayed numbers starting at 1).");
+            return new CapabilityResult(Success: false, Message: $"Nie ma wyniku numer {index}. Użyj numeru z listy.");
         }
 
         var selected = session.Results[globalIndex];
@@ -80,22 +80,30 @@ public sealed class TorrentSelectResultHandler : ICapabilityHandler
                 IsDryRun: true);
         }
 
-        var downloader = registry.GetRequired("torrent");
-        var ticket = await downloader.StartAsync(
-            new DownloadStartRequest(Provider: "torrent", Magnet: selected.MagnetUri ?? selected.Url, Query: session.Query, SearchIndex: globalIndex),
+        // Started as a job, so its progress, cancellation and completion message work like any other download.
+        var started = await new TorrentBot.Plugins.Downloads.Capabilities.DownloadStartHandler().ExecuteAsync(
+            context,
+            new Dictionary<string, object?>
+            {
+                ["provider"] = "torrent",
+                ["magnet"] = string.IsNullOrWhiteSpace(selected.MagnetUri) ? selected.Url : selected.MagnetUri,
+                ["query"] = selected.Name
+            },
             cancellationToken).ConfigureAwait(false);
+        if (!started.Success || started.Data is not IDictionary<string, object?> job)
+        {
+            return started;
+        }
 
-        return new CapabilityResult(
-            Success: true,
-            Data: new Dictionary<string, object?>(StringComparer.Ordinal)
+        return started with
+        {
+            Data = new Dictionary<string, object?>(job, StringComparer.Ordinal)
             {
                 ["artifactKind"] = "download_started",
-                ["selected"] = selected,
-                ["ticket"] = ticket,
-                ["provider"] = "torrent",
-                ["jobId"] = ticket.DownloadId
+                ["selected"] = selected
             },
-            Message: $"Started download for '{selected.Name}'");
+            Message = $"Rozpoczęto pobieranie: {selected.Name}"
+        };
     }
 
     private static int? GetInt(IReadOnlyDictionary<string, object?> parameters, string key) =>
@@ -112,7 +120,7 @@ public sealed class TorrentCancelSearchHandler : ICapabilityHandler
         CancellationToken cancellationToken)
     {
         TorrentSearchConversationState.Clear(TorrentSearchContext.Resolve(context));
-        return Task.FromResult(new CapabilityResult(Success: true, Message: "Torrent search session cleared."));
+        return Task.FromResult(new CapabilityResult(Success: true, Message: "Zakończono wyszukiwanie."));
     }
 }
 
@@ -138,7 +146,7 @@ public sealed class TorrentDownloadCandidateHandler : ICapabilityHandler
         var results = await jackett.SearchAsync(title, cancellationToken).ConfigureAwait(false);
         if (results.Count == 0)
         {
-            return new CapabilityResult(Success: false, Message: $"No torrent candidates found for '{title}'.");
+            return new CapabilityResult(Success: false, Message: $"Nie znaleziono torrentów: {title}.");
         }
 
         var ordered = results

@@ -21,6 +21,7 @@ main() {
   configure_media_library
   configure_zerotier
   ensure_local_files
+  configure_opencode_host
   start_backend_services
   configure_jackett
   configure_jackett_flaresolverr

@@ -52,8 +52,14 @@ public sealed class TelegramBotSdkMessenger : ITelegramMessenger
     public async Task SendVideoAsync(long chatId, Stream content, string fileName, CancellationToken ct = default) =>
         await _client.SendVideo(chatId, InputFile.FromStream(content, fileName), cancellationToken: ct).ConfigureAwait(false);
 
-    public async Task SendDocumentAsync(long chatId, Stream content, string fileName, CancellationToken ct = default) =>
-        await _client.SendDocument(chatId, InputFile.FromStream(content, fileName), cancellationToken: ct).ConfigureAwait(false);
+    public async Task SendDocumentAsync(long chatId, Stream content, string fileName, CancellationToken ct = default)
+    {
+        var subtitles = Path.GetExtension(fileName).Equals(".srt", StringComparison.OrdinalIgnoreCase);
+        var message = await _client.SendDocument(chatId, InputFile.FromStream(content, fileName),
+            caption: subtitles ? "Pobrano napisy SRT. Plik jest w załączniku." : null,
+            cancellationToken: ct).ConfigureAwait(false);
+        Console.WriteLine($"telegram-document accepted messageId={message.MessageId} file={fileName} bytes={message.Document?.FileSize}");
+    }
 
     public async Task<byte[]> DownloadFileAsync(string fileId, CancellationToken ct = default)
     {

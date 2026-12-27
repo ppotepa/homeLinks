@@ -1,6 +1,7 @@
 using TorrentBot.Contracts.Capabilities;
 using TorrentBot.Contracts.Plugins;
 using TorrentBot.Contracts.Repositories;
+using TorrentBot.Contracts.Health;
 using TorrentBot.Engine.Capabilities;
 using TorrentBot.Engine.Repositories;
 
@@ -34,6 +35,11 @@ public sealed class PluginRegistrationContext : IPluginRegistrationContext
     {
         ArgumentNullException.ThrowIfNull(service);
         _services[typeof(T)] = service;
+        if (service is IHealthContributor contributor)
+        {
+            var contributors = GetService<IReadOnlyList<IHealthContributor>>() ?? [];
+            _services[typeof(IReadOnlyList<IHealthContributor>)] = contributors.Append(contributor).ToArray();
+        }
     }
 
     public T? GetService<T>() where T : class =>

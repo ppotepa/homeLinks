@@ -6,21 +6,21 @@ public static class ResponseFormatting
     {
         return formatHint switch
         {
-            "downloads" => FormatDownloadListMessage(items, header ?? "download(s)"),
-            "rich_status" => FormatTorrentListMessage(items, header ?? "torrent(s)"),
-            _ => FormatDownloadListMessage(items, header ?? "item(s)")
+            "downloads" => FormatDownloadListMessage(items, header ?? "Pobierania"),
+            "rich_status" => FormatTorrentListMessage(items, header ?? "Torrenty"),
+            _ => FormatDownloadListMessage(items, header ?? "Pozycje")
         };
     }
 
-    public static string FormatDownloadListMessage(IEnumerable<object?> items, string header = "download(s)")
+    public static string FormatDownloadListMessage(IEnumerable<object?> items, string header = "Pobierania")
     {
         var rows = ExtractRows(items);
         if (rows.Count == 0)
         {
-            return "No active downloads.";
+            return "Brak aktywnych pobrań.";
         }
 
-        var lines = new List<string> { $"{rows.Count} {header}" };
+        var lines = new List<string> { $"{header}: {rows.Count}" };
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
@@ -35,15 +35,15 @@ public static class ResponseFormatting
         return string.Join('\n', lines);
     }
 
-    public static string FormatTorrentListMessage(IEnumerable<object?> items, string header = "torrent(s)")
+    public static string FormatTorrentListMessage(IEnumerable<object?> items, string header = "Torrenty")
     {
         var rows = ExtractRows(items);
         if (rows.Count == 0)
         {
-            return "No torrents in qBittorrent.";
+            return "Brak torrentów w qBittorrent.";
         }
 
-        var lines = new List<string> { $"{rows.Count} {header} in qBittorrent" };
+        var lines = new List<string> { $"{header}: {rows.Count}" };
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];

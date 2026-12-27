@@ -47,7 +47,11 @@ public sealed record DownloadStartRequest(
     string? StoryboardImageFormat = null,
     int? StoryboardImageQuality = null,
     bool? StoryboardTimestamps = null,
-    string? OwnerUserId = null);
+    string? OwnerUserId = null,
+    string? SummaryMode = null,
+    string? SummaryLanguage = null,
+    string? SourceFile = null,
+    string? SummaryOffset = null);
 
 public sealed record DownloadTicket(string DownloadId, string Provider, string Name);
 
@@ -62,4 +66,6 @@ public sealed record DownloadStatus(
     double DownloadSpeed = 0,
     double UploadSpeed = 0,
     string? Category = null,
-    long? EtaSeconds = null);
+    long? EtaSeconds = null,
+    string? OutputPath = null,
+    string? Error = null);

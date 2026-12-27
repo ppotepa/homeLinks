@@ -6,11 +6,12 @@ ENV_FILE="$PROJECT_DIR/.env"
 ENV_EXAMPLE="$PROJECT_DIR/.env.example"
 ALLOWED_USERS_FILE="$PROJECT_DIR/allowed-users.cfg"
 REINSTALL=false
+OPENCODE_MODE=ask
 
 cd "$PROJECT_DIR"
 
 SETUP_LIB_DIR="$PROJECT_DIR/scripts/setup/lib"
-for module in common.sh env.sh services.sh zerotier.sh media.sh files.sh jackett.sh qbittorrent.sh summary.sh main.sh; do
+for module in common.sh env.sh services.sh zerotier.sh media.sh files.sh jackett.sh qbittorrent.sh opencode.sh summary.sh main.sh; do
   # shellcheck source=/dev/null
   source "$SETUP_LIB_DIR/$module"
 done

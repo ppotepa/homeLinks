@@ -24,7 +24,7 @@ internal static class MaintenanceContracts
         Risk: RiskLevel.ConfirmationRequired,
         UserInteractions: new UserInteractionSpec(
             RequiresConfirmation: true,
-            ConfirmationMessage: "Cancel all active downloads?",
+            ConfirmationMessage: "Anulować wszystkie aktywne pobierania?",
             ExpectedResponseTypes: ["confirm", "cancel"]),
         ResponseSpec: new ResponseConstructionSpec("text"),
         Scope: "all");
@@ -54,7 +54,7 @@ internal static class MaintenanceContracts
         Risk: RiskLevel.ConfirmationRequired,
         UserInteractions: new UserInteractionSpec(
             RequiresConfirmation: true,
-            ConfirmationMessage: "Clear completed media download history?",
+            ConfirmationMessage: "Wyczyścić historię zakończonych pobrań?",
             ExpectedResponseTypes: ["confirm", "cancel"]),
         ResponseSpec: new ResponseConstructionSpec("text"),
         Scope: "all");

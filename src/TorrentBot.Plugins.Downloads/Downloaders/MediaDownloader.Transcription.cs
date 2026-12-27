@@ -81,27 +81,48 @@ public sealed partial class MediaDownloader
         }
 
         Update(entry.Id, e => e with { Status = "downloading-audio", Progress = 0 });
+        if (entry.ProbeInfoPath is not null && probe.CapturedAtUtc is { } captured
+            && DateTimeOffset.UtcNow - captured >= TimeSpan.FromMinutes(2))
+            entry.ProbeInfoPath = null;
+        if ((IsYoutubeUrl(entry.Url) || IsTwitchUrl(entry.Url)) && probe.HasAudioOnly == false)
+            throw new InvalidOperationException("Źródło nie udostępnia osobnej ścieżki audio. Tryb SRT nie pobiera strumienia wideo.");
+        if (IsYoutubeUrl(entry.Url))
+        {
+            // yt-dlp can select and fetch an audio-only YouTube track in one
+            // call; a second extraction just to inspect its protocol is wasted.
+            return (await DownloadAudioWithYtDlpAsync(entry, workDirectory, ct).ConfigureAwait(false), clipStart?.TotalSeconds ?? 0);
+        }
+
         var source = await ResolveAudioSourceAsync(entry, ct).ConfigureAwait(false);
         if (source.Protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase)
             && Uri.TryCreate(source.Url, UriKind.Absolute, out var playlistUri))
         {
             var downloader = new HlsAudioDownloader(_transcription.HlsConcurrency);
-            var playlist = await downloader.ReadPlaylistAsync(playlistUri, ct).ConfigureAwait(false);
-            if (playlist.UnsupportedReason is null)
+            try
             {
-                var stopwatch = Stopwatch.StartNew();
-                var result = await downloader.DownloadAsync(
-                    playlist,
-                    clipStart,
-                    clipEnd,
-                    workDirectory,
-                    fraction => Update(entry.Id, e => e with { Progress = Math.Round(fraction * 0.2, 3) }),
-                    ct).ConfigureAwait(false);
-                Log(entry, $"hls audio segments={result.SegmentCount} start={result.StartSeconds:0.###}s took={stopwatch.Elapsed.TotalSeconds:0.#}s");
-                return (result.Path, result.StartSeconds);
+                var playlist = await downloader.ReadPlaylistAsync(playlistUri, ct).ConfigureAwait(false);
+                if (playlist.UnsupportedReason is null)
+                {
+                    var stopwatch = Stopwatch.StartNew();
+                    var result = await downloader.DownloadAsync(
+                        playlist,
+                        clipStart,
+                        clipEnd,
+                        workDirectory,
+                        fraction => Update(entry.Id, e => e with { Progress = Math.Round(fraction * 0.2, 3) }),
+                        ct).ConfigureAwait(false);
+                    Log(entry, $"hls audio-only={IsTwitchUrl(entry.Url)} segments={result.SegmentCount} bytes={new FileInfo(result.Path).Length} start={result.StartSeconds:0.###}s took={stopwatch.Elapsed.TotalSeconds:0.#}s");
+                    return (result.Path, result.StartSeconds);
+                }
+                Log(entry, $"hls fallback to yt-dlp: {playlist.UnsupportedReason}");
             }
-
-            Log(entry, $"hls fallback to yt-dlp: {playlist.UnsupportedReason}");
+            catch (Exception exception) when (!entry.RecordingInProgress && !ct.IsCancellationRequested
+                && exception is HttpRequestException or IOException)
+            {
+                Log(entry, "HLS audio transfer failed; retrying with fresh yt-dlp audio source.");
+                entry.ProbeInfoPath = null;
+                TryDelete(Path.Combine(workDirectory, "segments"));
+            }
         }
 
         if (entry.RecordingInProgress)
@@ -117,7 +138,8 @@ public sealed partial class MediaDownloader
         var arguments = new List<string> { "--no-playlist", "--no-warnings" };
         AddProviderArguments(arguments, entry.Url);
         AddCookieArguments(arguments, entry.Url);
-        arguments.AddRange(["-f", "ba/b", "--print", "%(protocol)s %(url)s", entry.Url]);
+        arguments.AddRange(["-f", TranscriptionAudioSelector(entry), "--print", "%(protocol)s %(url)s"]);
+        AddSourceArguments(arguments, entry);
         using var process = StartProcess(_ytDlpPath, arguments, entry.TempDirectory!);
         using var cancellation = ct.Register(() => TryKill(process));
         var outputTask = process.StandardOutput.ReadToEndAsync(ct);
@@ -129,6 +151,11 @@ public sealed partial class MediaDownloader
         var separator = line?.IndexOf(' ') ?? -1;
         if (process.ExitCode != 0 || line is null || separator <= 0)
         {
+            if (entry.ProbeInfoPath is not null)
+            {
+                entry.ProbeInfoPath = null;
+                return await ResolveAudioSourceAsync(entry, ct).ConfigureAwait(false);
+            }
             Log(entry, $"audio source not resolved exit={process.ExitCode}: {Tail(error)}");
             return (string.Empty, string.Empty);
         }
@@ -145,24 +172,44 @@ public sealed partial class MediaDownloader
         {
             arguments.AddRange(["--download-sections", $"*{entry.Clip.Start}-{entry.Clip.End}"]);
         }
-        arguments.AddRange(["-f", "ba/b", "-o", Path.Combine(workDirectory, "audio.%(ext)s"), entry.Url]);
+        arguments.AddRange(["-f", TranscriptionAudioSelector(entry)]);
+        if (IsYoutubeUrl(entry.Url) && entry.Subtitles?.Best != true)
+            arguments.AddRange(["-S", "lang,abr:80"]);
+        arguments.AddRange(["-o", Path.Combine(workDirectory, "audio.%(ext)s")]);
+        AddSourceArguments(arguments, entry);
+        Log(entry, $"fetching transcription audio selector={TranscriptionAudioSelector(entry)} clip={entry.Clip?.Start ?? "full"}");
 
-        var process = StartProcess(_ytDlpPath, arguments, workDirectory);
+        using var process = StartProcess(_ytDlpPath, arguments, workDirectory);
         entry.Process = process;
         var output = await ReadProcessAsync(process, entry, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (process.ExitCode != 0)
         {
+            entry.Process = null;
+            if (entry.ProbeInfoPath is not null)
+            {
+                entry.ProbeInfoPath = null;
+                Log(entry, "cached audio source failed; retrying with fresh metadata");
+                return await DownloadAudioWithYtDlpAsync(entry, workDirectory, ct).ConfigureAwait(false);
+            }
             throw new InvalidOperationException($"Nie udało się pobrać dźwięku do transkrypcji: {Tail(output.Error)}");
         }
 
-        return Directory.EnumerateFiles(workDirectory, "audio.*")
+        entry.Process = null;
+        var path = Directory.EnumerateFiles(workDirectory, "audio.*")
             .Where(path => !path.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
                 && !path.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .FirstOrDefault()
             ?? throw new InvalidOperationException("yt-dlp nie utworzył pliku dźwięku do transkrypcji.");
+        Log(entry, $"transcription audio downloaded file={Path.GetFileName(path)} bytes={new FileInfo(path).Length}");
+        return path;
     }
+
+    // YouTube and Twitch expose separate audio tracks. Never fall back to
+    // downloading a combined video stream for their subtitle-only requests.
+    private static string TranscriptionAudioSelector(MediaEntry entry) =>
+        IsYoutubeUrl(entry.Url) || IsTwitchUrl(entry.Url) ? "ba" : "ba/b";
 
     private async Task RunTranscriberAsync(
         MediaEntry entry, MediaProbe probe, string audioPath, double offsetSeconds, string workDirectory, CancellationToken ct)
@@ -259,7 +306,7 @@ public sealed partial class MediaDownloader
     }
 
     private static bool HasSubtitleFiles(string directory) =>
-        Directory.EnumerateFiles(directory, "*.srt", SearchOption.TopDirectoryOnly).Any();
+        Directory.EnumerateFiles(directory, "*.srt", SearchOption.TopDirectoryOnly).Any(path => new FileInfo(path).Length > 0);
 
     internal static bool IsTwitchVodUrl(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)

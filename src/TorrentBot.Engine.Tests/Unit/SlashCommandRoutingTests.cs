@@ -12,6 +12,15 @@ public sealed class SlashCommandRoutingTests
     public void ResolveCapabilityOverride_maps_shared_commands(string command, string capability) =>
         Assert.Equal(capability, SlashCommandRouting.ResolveCapabilityOverride(command));
 
+    [Theory]
+    [InlineData("magnet:?xt=urn:btih:abc&dn=film&tr=udp%3A%2F%2Ft")]
+    [InlineData("https://example.com/plik?id=5")]
+    public void ParseParameters_download_keeps_addresses_with_equals_signs(string address)
+    {
+        Assert.Equal(address, SlashCommandRouting.ParseParameters("/download", address)!["url"]);
+        Assert.Equal(address, SlashCommandRouting.ParseParameters("/download", "url=" + address)!["url"]);
+    }
+
     [Fact]
     public void ParseParameters_download_search_keeps_full_query()
     {
@@ -122,6 +131,38 @@ public sealed class SlashCommandRoutingTests
         Assert.NotNull(parameters);
         Assert.Equal(expectedFormat, parameters!["format"]);
         Assert.Equal(expectedSubtitles, parameters["subtitles"]);
+    }
+
+    [Theory]
+    [InlineData("https://youtu.be/example srt en summary smart lang=pl")]
+    [InlineData("https://youtu.be/example srt en summary=smart lang=pl")]
+    public void Smart_summary_keeps_subtitle_and_summary_languages_separate(string command)
+    {
+        var parameters = SlashCommandRouting.ParseParameters("/download_media", command)!;
+        Assert.Equal("subtitles", parameters["format"]);
+        Assert.Equal("en,auto,summary", parameters["subtitles"]);
+        Assert.Equal("smart", parameters["summaryMode"]);
+        Assert.Equal("pl", parameters["summaryLanguage"]);
+    }
+
+    [Fact]
+    public void Saved_summary_preserves_filename_with_spaces()
+    {
+        var parameters = SlashCommandRouting.ParseParameters("/summary_srt", "smart lang=en offset=1:00 My video.en.srt")!;
+        Assert.Equal("My video.en.srt", parameters["sourceFile"]);
+        Assert.Equal("smart", parameters["summaryMode"]);
+        Assert.Equal("en", parameters["summaryLanguage"]);
+        Assert.Equal("1:00", parameters["summaryOffset"]);
+    }
+
+    [Theory]
+    [InlineData("captions-only")]
+    [InlineData("transcribe")]
+    public void Subtitle_source_mode_is_not_treated_as_a_language(string mode)
+    {
+        var parameters = SlashCommandRouting.ParseParameters("/download_media", $"https://youtu.be/example srt en {mode}")!;
+        Assert.Equal("subtitles", parameters["format"]);
+        Assert.Equal($"en,auto,{mode}", parameters["subtitles"]);
     }
 
     [Fact]

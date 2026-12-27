@@ -7,6 +7,7 @@ using TorrentBot.Plugins.Downloads.Downloaders;
 using TorrentBot.Plugins.Downloads.ProcessManagers;
 using TorrentBot.Plugins.Downloads.Snapshots;
 using TorrentBot.Plugins.Downloads.Maintenance;
+using TorrentBot.Contracts.Health;
 
 namespace TorrentBot.Plugins.Downloads;
 
@@ -40,12 +41,14 @@ public sealed class DownloadsPlugin : IPlugin
         context.RegisterService<IDownloadProcessManager>(processManager);
         context.RegisterService(torrentDownloader);
         context.RegisterService(mediaDownloader);
+        context.RegisterService<IHealthContributor>(new MediaSummaryHealth(mediaDownloader));
         context.RegisterService(maintenance);
 
         context.RegisterCapability(DownloadContracts.List, new DownloadListHandler(), "/downloads");
         context.RegisterCapability(DownloadContracts.Search, new DownloadSearchHandler(), "/download_search");
         context.RegisterCapability(DownloadContracts.Start, new DownloadStartHandler(), "/download");
         context.RegisterCapability(DownloadContracts.StartMedia, new DownloadStartHandler(), "/download_media");
+        context.RegisterCapability(DownloadContracts.SummarySrt, new DownloadStartHandler(), "/summary_srt");
         context.RegisterCapability(DownloadContracts.Pause, new DownloadPauseHandler(), "/pause");
         context.RegisterCapability(DownloadContracts.Resume, new DownloadResumeHandler(), "/resume");
         context.RegisterCapability(DownloadContracts.Cancel, new DownloadCancelHandler(), "/cancel");
@@ -57,4 +60,11 @@ public sealed class DownloadsPlugin : IPlugin
         context.RegisterSnapshotSource(new DownloadsSnapshotSource(qBittorrent, processManager, mediaDownloader));
         context.RegisterSnapshotSource(new JobsSnapshotSource(processManager));
     }
+}
+
+internal sealed class MediaSummaryHealth(MediaDownloader downloader) : IHealthContributor
+{
+    public string Name => "opencode";
+    public Task<HealthContribution> CheckAsync(CancellationToken ct = default) =>
+        downloader.CheckSummaryHealthAsync(ct);
 }

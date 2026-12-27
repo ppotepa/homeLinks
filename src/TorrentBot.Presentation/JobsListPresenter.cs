@@ -28,7 +28,8 @@ public sealed class JobsListPresenter : IArtifactPresenter
             var type = Get(job, "type") ?? "?";
             var status = Get(job, "status") ?? "?";
             var progress = Get(job, "progress") ?? "0";
-            lines.Add($"  {id} | {type} | {status} | {progress}");
+            var stage = Get(job, "stage");
+            lines.Add($"  {id} | {type} | {status}{(string.IsNullOrEmpty(stage) ? "" : $" ({stage})")} | {progress}");
             var supportsCancellation = bool.TryParse(Get(job, "supportsCancellation"), out var supported) && supported;
             var terminal = status.Equals("Succeeded", StringComparison.OrdinalIgnoreCase)
                 || status.Equals("Failed", StringComparison.OrdinalIgnoreCase)

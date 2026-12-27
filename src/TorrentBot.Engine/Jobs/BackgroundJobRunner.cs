@@ -12,7 +12,8 @@ public sealed record DownloadCompletedEvent(
     string? ArtifactPath = null,
     string? MediaFormat = null,
     string? SummaryPath = null,
-    string? SummaryError = null);
+    string? SummaryError = null,
+    string? Error = null);
 
 public interface IJobRunner
 {
@@ -76,7 +77,7 @@ public sealed class BackgroundJobRunner : IJobRunner, IDisposable
             jobTracker.PruneExpired(DateTimeOffset.UtcNow);
             foreach (var job in jobTracker.GetAll())
             {
-                if (job.Status != JobStatus.Succeeded || !seenCompleted.Add(job.Id))
+                if (job.Status is not (JobStatus.Succeeded or JobStatus.Failed) || !seenCompleted.Add(job.Id))
                 {
                     continue;
                 }
@@ -87,7 +88,7 @@ public sealed class BackgroundJobRunner : IJobRunner, IDisposable
                 var mediaFormat = job.Metadata?.GetValueOrDefault("MediaFormat");
                 bus.Publish(
                     new DownloadCompletedEvent(job.Id, job.Type, job.ExternalSystem ?? "download", owner, chatId, artifactPath, mediaFormat,
-                        job.Metadata?.GetValueOrDefault("SummaryPath"), job.Metadata?.GetValueOrDefault("SummaryError")),
+                        job.Metadata?.GetValueOrDefault("SummaryPath"), job.Metadata?.GetValueOrDefault("SummaryError"), job.Error),
                     new TorrentBot.Contracts.Context.RequestContext(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), owner, source: "job-runner", chatId: chatId));
             }
 

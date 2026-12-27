@@ -32,7 +32,7 @@ internal static class DownloadContracts
         Risk: RiskLevel.ConfirmationRequired,
         UserInteractions: new UserInteractionSpec(
             RequiresConfirmation: true,
-            ConfirmationMessage: "Start this download?",
+            ConfirmationMessage: "Rozpocząć pobieranie?",
             ExpectedResponseTypes: ["confirm", "cancel"]),
         ResponseSpec: new ResponseConstructionSpec("download_started", SelectedKey: "selected"));
 
@@ -74,7 +74,9 @@ internal static class DownloadContracts
             new ParameterSpec("quality", "string", "Audio bitrate or video height"),
             new ParameterSpec("clipStart", "string", "Clip start timestamp"),
             new ParameterSpec("clipEnd", "string", "Clip end timestamp"),
-            new ParameterSpec("subtitles", "string", "Subtitle language codes; sources without captions are transcribed from speech, add 'fast' for the quicker, less accurate model, 'best' for the slowest, most accurate one, and 'summary' for a text summary of the subtitles"),
+            new ParameterSpec("subtitles", "string", "Subtitle language codes, captions-only to prohibit transcription, transcribe to force audio transcription, fast/best for model quality, summary for a text summary"),
+            new ParameterSpec("summaryMode", "string", "normal or smart", AllowedValues: ["normal", "smart"]),
+            new ParameterSpec("summaryLanguage", "string", "Output language, e.g. pl or en"),
             new ParameterSpec("every", "string", "Storyboard frame interval, e.g. 10s or 2m"),
             new ParameterSpec("count", "integer", "Evenly distributed storyboard frame count"),
             new ParameterSpec("width", "integer", "Storyboard frame width"),
@@ -88,6 +90,20 @@ internal static class DownloadContracts
         // options.  Media downloads are the normal command workflow and
         // must start immediately; confirmation is still kept for generic
         // torrent/URL starts and destructive cancellation.
+        Risk: RiskLevel.Safe,
+        ResponseSpec: new ResponseConstructionSpec("download_started"));
+
+    public static readonly CapabilityContract SummarySrt = new(
+        Name: "download.summary_srt",
+        ExactSemantics: "Summarize an existing SRT from the subtitles library without downloading media again.",
+        Parameters:
+        [
+            new ParameterSpec("sourceFile", "string", "Exact filename in subtitles/Online", Required: true),
+            new ParameterSpec("provider", "string", "Media provider", DefaultValue: "media"),
+            new ParameterSpec("summaryMode", "string", "normal or smart", AllowedValues: ["normal", "smart"]),
+            new ParameterSpec("summaryLanguage", "string", "Output language, e.g. pl or en"),
+            new ParameterSpec("summaryOffset", "string", "Original clip start, e.g. 1:00")
+        ],
         Risk: RiskLevel.Safe,
         ResponseSpec: new ResponseConstructionSpec("download_started"));
 }

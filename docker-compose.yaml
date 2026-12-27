@@ -9,6 +9,16 @@ services:
     restart: unless-stopped
     environment:
       TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN}"
+      # Telnet chat with the same commands as Telegram; off without a password.
+      TORRENTBOT_CHAT_PASSWORD: "${TORRENTBOT_CHAT_PASSWORD:-}"
+      TORRENTBOT_CHAT_USER: "${TORRENTBOT_CHAT_USER:-cli-user}"
+      TORRENTBOT_CHAT_BIND: "0.0.0.0"
+      TORRENTBOT_CHAT_PORT: "2323"
+      TORRENTBOT_CHAT_FILES: "/data/chat"
+      # Addresses used in links to files, comma-separated; empty turns links and /upload off.
+      HOMELYNX_FILES_URLS: "${HOMELYNX_FILES_URLS:-}"
+      TORRENTBOT_FILES_BIND_URL: "http://0.0.0.0:8090"
+      TZ: "${TZ:-Europe/Warsaw}"
       TELEGRAM_ALLOWED_USERS_FILE: "/app/allowed-users.cfg"
       ACL_PRESETS_FILE: "/app/acl/presets.cfg"
       TORRENTBOT_ACL_FILE: "/app/allowed-users.cfg"
@@ -60,7 +70,10 @@ services:
       MEDIA_TRANSCRIBE_MAX_CONCURRENCY: "${MEDIA_TRANSCRIBE_MAX_CONCURRENCY:-1}"
       MEDIA_HLS_CONCURRENCY: "${MEDIA_HLS_CONCURRENCY:-16}"
       MEDIA_SUMMARY_ENABLED: "${MEDIA_SUMMARY_ENABLED:-true}"
-      MEDIA_SUMMARY_MODEL: "${MEDIA_SUMMARY_MODEL:-opencode/big-pickle}"
+      MEDIA_SUMMARY_HOST_SOCKET: "${MEDIA_SUMMARY_HOST_SOCKET:-}"
+      MEDIA_SUMMARY_HOST_QUEUE: "${MEDIA_SUMMARY_HOST_QUEUE:-}"
+      MEDIA_SUMMARY_MODEL: "${MEDIA_SUMMARY_MODEL:-opencode/deepseek-v4.1-flash-free}"
+      MEDIA_SUMMARY_FALLBACK_MODELS: "${MEDIA_SUMMARY_FALLBACK_MODELS-opencode/mimo-v2.6-flash-free,opencode/hy4-flash-free,opencode/flint-v1.1-free}"
       MEDIA_SUMMARY_LANGUAGE: "${MEDIA_SUMMARY_LANGUAGE:-pl}"
       MEDIA_SUMMARY_TIMEOUT_SECONDS: "${MEDIA_SUMMARY_TIMEOUT_SECONDS:-1800}"
       YTDLP_COOKIES_DIR: "/app/cookies"
@@ -76,6 +89,8 @@ services:
       - "./logs:/app/logs"
     ports:
       - "${SHORTENER_PORT:-8089}:8089"
+      - "${HOMELYNX_CHAT_BIND:-127.0.0.1}:${HOMELYNX_CHAT_PORT:-2323}:2323"
+      - "${HOMELYNX_FILES_BIND:-127.0.0.1}:${HOMELYNX_FILES_PORT:-8090}:8090"
     depends_on:
       - qbittorrent
       - jackett

@@ -19,18 +19,22 @@ public sealed class HealthCapabilityHandler : ICapabilityHandler
             ["traceId"] = context.Request.TraceId,
             ["timestampUtc"] = DateTimeOffset.UtcNow
         };
-        var contributor=context.Engine.GetService<IHealthContributor>();
-        if(contributor is not null)
+        var contributors = context.Engine.GetService<IReadOnlyList<IHealthContributor>>() ?? [];
+        var messages = new List<string>();
+        foreach (var contributor in contributors)
         {
-            var contribution=await contributor.CheckAsync(cancellationToken);
-            data[contributor.Name]=new Dictionary<string,object?>{{"status",contribution.Status},{"detail",contribution.Detail}};
-            if(contribution.Status!="healthy")data["status"]="degraded";
+            var contribution = await contributor.CheckAsync(cancellationToken);
+            data[contributor.Name] = new Dictionary<string, object?> { ["status"] = contribution.Status, ["detail"] = contribution.Detail };
+            if (contribution.Status != "healthy") data["status"] = "degraded";
+            messages.Add($"{contributor.Name}: {contribution.Status} — {contribution.Detail}");
         }
+        var message = data["status"]?.ToString() == "healthy" ? "Engine is healthy" : "Engine is degraded";
+        if (messages.Count > 0) message += "\n" + string.Join('\n', messages);
 
         return new CapabilityResult(
             Success: true,
             Data: data,
-            Message: data["status"]?.ToString()=="healthy"?"Engine is healthy":"Engine is degraded",
+            Message: message,
             IsDryRun: context.IsDryRun);
     }
 }

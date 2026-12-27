@@ -28,6 +28,7 @@ RUN dotnet publish src/TorrentBot.Adapters.Telegram.Host/TorrentBot.Adapters.Tel
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
 ARG TARGETARCH=amd64
+ARG YTDLP_VERSION=2026.12.22.064341
 ARG DENO_VERSION=2.9.4
 ARG FASTER_WHISPER_VERSION=1.2.1
 ARG OPENCODE_VERSION=2.4.5
@@ -48,7 +49,7 @@ RUN apt-get update \
          arm64) OPENCODE_ASSET=opencode-linux-arm64.tar.gz ;; \
          *) echo "Unsupported architecture: $TARGETARCH" && exit 1 ;; \
        esac \
-    && curl -fsSL "https://github.com/yt-dlp/yt-dlp-master-builds/releases/download/2026.08.19.064229/${YTDLP_ASSET}" -o /usr/local/bin/yt-dlp \
+    && curl -fsSL "https://github.com/yt-dlp/yt-dlp-master-builds/releases/download/${YTDLP_VERSION}/${YTDLP_ASSET}" -o /usr/local/bin/yt-dlp \
     && curl -fsSL "https://github.com/denoland/deno/releases/download/v${DENO_VERSION}/${DENO_ASSET}" -o /tmp/deno.zip \
     && unzip -q /tmp/deno.zip -d /usr/local/bin \
     && curl -fsSL "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/${OPENCODE_ASSET}" -o /tmp/opencode.tar.gz \

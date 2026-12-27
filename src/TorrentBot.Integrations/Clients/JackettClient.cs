@@ -42,11 +42,19 @@ public sealed class JackettClient : IJackettClient
 
         var bag = new ConcurrentBag<TorrentSearchResult>();
         var tasks = _indexers.Select(indexer => SearchIndexerAsync(indexer, query, bag, ct)).ToArray();
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        var errors = await Task.WhenAll(tasks).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (errors.Length > 0 && errors.All(error => error is not null))
+        {
+            // Without this a broken setup looks the same as a search with no matches.
+            throw new InvalidOperationException(
+                $"Wyszukiwanie nie działa: żaden indekser Jacketta nie odpowiedział ({string.Join("; ", errors.Distinct())}).");
+        }
         return DeduplicateResults(bag);
     }
 
-    private async Task SearchIndexerAsync(
+    /// <summary>Adds the indexer's results to the bag and returns why it failed, or null.</summary>
+    private async Task<string?> SearchIndexerAsync(
         string indexer,
         string query,
         ConcurrentBag<TorrentSearchResult> bag,
@@ -65,8 +73,10 @@ public sealed class JackettClient : IJackettClient
             using var response = await _httpClient.GetAsync(url, timeoutCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogDebug("Jackett search failed for {Indexer} with status {StatusCode}", indexer, response.StatusCode);
-                return;
+                _logger.LogWarning("Jackett search failed for {Indexer} with status {StatusCode}", indexer, response.StatusCode);
+                return response.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                    ? "zły klucz JACKETT_API_KEY"
+                    : $"HTTP {(int)response.StatusCode}";
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -75,7 +85,7 @@ public sealed class JackettClient : IJackettClient
             if (!document.RootElement.TryGetProperty("Results", out var resultsElement)
                 || resultsElement.ValueKind != JsonValueKind.Array)
             {
-                return;
+                return "nieoczekiwana odpowiedź";
             }
 
             foreach (var item in resultsElement.EnumerateArray())
@@ -89,10 +99,12 @@ public sealed class JackettClient : IJackettClient
                     Indexer: GetPropertyOrDefault(item, "Tracker") ?? GetPropertyOrDefault(item, "Indexer") ?? indexer,
                     InfoHash: GetPropertyOrDefault(item, "InfoHash")));
             }
+            return null;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or OperationCanceledException)
         {
-            _logger.LogDebug(ex, "Jackett search error for indexer {Indexer}", indexer);
+            _logger.LogWarning("Jackett search error for indexer {Indexer}: {Error}", indexer, ex.GetType().Name);
+            return ex is OperationCanceledException ? "przekroczony czas" : "brak połączenia";
         }
     }
 

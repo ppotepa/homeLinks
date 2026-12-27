@@ -15,6 +15,7 @@ public static class SlashCommandRouting
             ["/time"] = "tools.time",
             ["/service"] = "tools.services",
             ["/download_media"] = "download.start_media",
+            ["/summary_srt"] = "download.summary_srt",
             ["/orphans"] = "maintenance.cleanup",
             ["/clear_all"] = "maintenance.cleanup",
             ["/delete_failed"] = "maintenance.cleanup",
@@ -78,6 +79,7 @@ public static class SlashCommandRouting
             },
             "/download" => ParseKeyValuePairs(remainder),
             "/download_media" => ParseMediaParameters(remainder),
+            "/summary_srt" => ParseSavedSummaryParameters(remainder),
             "/pause" or "/resume" or "/cancel" => ParseControlParameters(remainder),
             "/jobs" => new Dictionary<string, object?> { ["text"] = remainder.Trim() },
             "/cleanup" or "/cancel_all" or "/clear_history" => ParseMaintenanceParameters(remainder),
@@ -112,11 +114,13 @@ public static class SlashCommandRouting
         foreach (var token in remainder.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
             var idx = token.IndexOf('=');
-            if (idx > 0)
+            // Magnet links and web addresses contain "=" themselves.
+            var isAddress = Uri.TryCreate(token, UriKind.Absolute, out var uri) && uri.Scheme is ("magnet" or "http" or "https");
+            if (idx > 0 && !isAddress)
             {
                 result[token[..idx]] = token[(idx + 1)..];
             }
-            else if (!result.ContainsKey("url") && Uri.TryCreate(token, UriKind.Absolute, out _))
+            else if (!result.ContainsKey("url") && isAddress)
             {
                 result["url"] = token;
                 result["provider"] = "torrent";
@@ -305,14 +309,14 @@ public static class SlashCommandRouting
         if (subtitlesAt >= 0)
         {
             var languages = tokens[(subtitlesAt + 1)..]
-                .Where(token => System.Text.RegularExpressions.Regex.IsMatch(token, "^(?:[a-z]{2,3}(?:-[a-z]+)?|all|auto|fast|best)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                .Where(token => System.Text.RegularExpressions.Regex.IsMatch(token, "^(?:[a-z]{2,3}(?:-[a-z]+)?|all|auto|fast|best|captions-only|transcribe)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 .Select(token => token.ToLowerInvariant())
                 .ToArray();
             var subtitleCommand = tokens[subtitlesAt];
             var includeAutoByDefault = subtitleCommand.Equals("srt", StringComparison.OrdinalIgnoreCase);
             var fast = languages.Contains("fast", StringComparer.Ordinal);
             var best = languages.Contains("best", StringComparer.Ordinal);
-            var selectedLanguages = languages.Where(language => language is not "auto" and not "fast" and not "best").ToArray();
+            var selectedLanguages = languages.Where(language => language is not "auto" and not "fast" and not "best" and not "captions-only" and not "transcribe").ToArray();
             if (selectedLanguages.Length == 0)
             {
                 selectedLanguages = ["all"];
@@ -321,7 +325,8 @@ public static class SlashCommandRouting
             var includeAuto = includeAutoByDefault || languages.Contains("auto", StringComparer.Ordinal);
             var subtitleOptions = includeAuto ? selectedLanguages.Append("auto") : selectedLanguages;
             string[] modelOptions = best ? ["best"] : fast ? ["fast"] : [];
-            result["subtitles"] = string.Join(',', subtitleOptions.Concat(modelOptions));
+            result["subtitles"] = string.Join(',', subtitleOptions.Concat(modelOptions)
+                .Concat(languages.Where(language => language is "captions-only" or "transcribe").Distinct()));
             if (!result.ContainsKey("format"))
             {
                 result["format"] = "subtitles";
@@ -337,13 +342,52 @@ public static class SlashCommandRouting
             {
                 result["format"] = "subtitles";
             }
+            ReadSummaryOptions(tokens.Skip(1), result);
         }
 
         return result;
     }
 
+    private static Dictionary<string, object?> ParseSavedSummaryParameters(string remainder)
+    {
+        var result = new Dictionary<string, object?> { ["provider"] = "media" };
+        // Options come before the exact filename, which may contain spaces.
+        var remaining = remainder.Trim();
+        while (remaining.Length > 0)
+        {
+            var parts = remaining.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            var token = parts[0];
+            if (token.StartsWith("offset=", StringComparison.OrdinalIgnoreCase))
+                result["summaryOffset"] = token[7..];
+            else if (token.Equals("smart", StringComparison.OrdinalIgnoreCase)
+                || token.Equals("normal", StringComparison.OrdinalIgnoreCase)
+                || token.StartsWith("lang=", StringComparison.OrdinalIgnoreCase))
+                ReadSummaryOptions([token], result);
+            else
+                break;
+            remaining = parts.Length == 2 ? parts[1].TrimStart() : string.Empty;
+        }
+        result["sourceFile"] = remaining.Trim('"');
+        return result;
+    }
+
+    private static void ReadSummaryOptions(IEnumerable<string> tokens, Dictionary<string, object?> result)
+    {
+        foreach (var token in tokens)
+        {
+            if (token.Equals("smart", StringComparison.OrdinalIgnoreCase) || token.Equals("summary=smart", StringComparison.OrdinalIgnoreCase))
+                result["summaryMode"] = "smart";
+            else if (token.Equals("normal", StringComparison.OrdinalIgnoreCase) || token.Equals("summary=normal", StringComparison.OrdinalIgnoreCase))
+                result["summaryMode"] = "normal";
+            else if (token.StartsWith("lang=", StringComparison.OrdinalIgnoreCase))
+                result["summaryLanguage"] = token[5..];
+        }
+    }
+
     private static bool IsSummaryToken(string token) =>
         token.Equals("summary", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("summary=smart", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("summary=normal", StringComparison.OrdinalIgnoreCase)
         || token.Equals("streszczenie", StringComparison.OrdinalIgnoreCase)
         || token.Equals("tldr", StringComparison.OrdinalIgnoreCase);
 

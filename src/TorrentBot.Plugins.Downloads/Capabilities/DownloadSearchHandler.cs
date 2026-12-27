@@ -46,7 +46,7 @@ public sealed class DownloadSearchHandler : ICapabilityHandler
                 }).ToList(),
                 ["count"] = results.Items.Count
             },
-            Message: $"Found {results.Items.Count} result(s) for '{query}'",
+            Message: $"Wyniki dla „{query}”: {results.Items.Count}",
             IsDryRun: context.IsDryRun);
     }
 

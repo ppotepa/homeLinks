@@ -191,16 +191,7 @@ public sealed class MaintenanceClearHistoryHandler(MaintenanceService service) :
                 IsDryRun: true));
         }
 
-        if (!string.Equals(
-                parameters.TryGetValue("confirm", out var confirmation) ? confirmation?.ToString() : null,
-                "confirm",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(new CapabilityResult(
-                Success: false,
-                Message: "Czyszczenie historii nie zostało wykonane. Użyj: /clear_history confirm"));
-        }
-
+        // The engine runs this capability only after the user confirmed it.
         var removed = service.ClearHistory();
         return Task.FromResult(new CapabilityResult(
             Success: true,

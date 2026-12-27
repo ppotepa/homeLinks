@@ -41,18 +41,44 @@ public sealed class TorrentDownloader : IDownloader
     public async Task<DownloadTicket> StartAsync(DownloadStartRequest request, CancellationToken ct = default)
     {
         var url = ResolveStartUrl(request);
+        var known = (await _qBittorrent.ListTorrentsAsync(ct).ConfigureAwait(false)).Select(t => t.Hash).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var hash = await _qBittorrent.AddTorrentAsync(
             new AddTorrentRequest(url, request.SavePath, request.Category),
             ct).ConfigureAwait(false);
 
-        var torrents = await _qBittorrent.ListTorrentsAsync(ct).ConfigureAwait(false);
-        var added = torrents.FirstOrDefault(t => t.Hash.Equals(hash, StringComparison.OrdinalIgnoreCase))
-                    ?? torrents.LastOrDefault();
+        // The torrent appears on the list a moment after it is added.
+        var expected = GetInfoHash(url);
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            var torrents = await _qBittorrent.ListTorrentsAsync(ct).ConfigureAwait(false);
+            var added = torrents.FirstOrDefault(t => t.Hash.Equals(expected, StringComparison.OrdinalIgnoreCase)
+                || t.Hash.Equals(hash, StringComparison.OrdinalIgnoreCase)
+                || (expected is null && !known.Contains(t.Hash)));
+            if (added is not null)
+            {
+                return new DownloadTicket(added.Hash, Type, string.IsNullOrWhiteSpace(added.Name) ? request.Query ?? "torrent" : added.Name);
+            }
+            await Task.Delay(500, ct).ConfigureAwait(false);
+        }
 
-        return new DownloadTicket(
-            added?.Hash ?? hash,
-            Type,
-            added?.Name ?? request.Query ?? "torrent");
+        throw new InvalidOperationException("qBittorrent nie przyjął torrenta: link nie działa albo torrent jest już na liście (/torrents).");
+    }
+
+    /// <summary>Reads the hexadecimal hash from a magnet link.</summary>
+    private static string? GetInfoHash(string url)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(url, "urn:btih:([0-9a-f]{40})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    private static string DescribeState(TorrentInfo torrent)
+    {
+        if (torrent.Paused) return "paused";
+        if (torrent.State is "error" or "missingFiles") return "failed";
+        // A finished torrent keeps seeding, so qBittorrent itself never reports "completed".
+        return torrent.Progress >= 100 && torrent.State is ("uploading" or "stalledUP" or "queuedUP" or "forcedUP" or "pausedUP" or "stoppedUP")
+            ? "completed"
+            : torrent.State;
     }
 
     public async Task<DownloadStatus> GetStatusAsync(string downloadId, CancellationToken ct = default)
@@ -74,14 +100,16 @@ public sealed class TorrentDownloader : IDownloader
             torrent.Hash,
             Type,
             torrent.Name,
-            torrent.Paused ? "paused" : torrent.State,
+            DescribeState(torrent),
             torrent.Progress,
             torrent.SizeBytes,
             torrent.DownloadedBytes,
             DownloadSpeed: dls,
             UploadSpeed: ups,
             Category: string.IsNullOrWhiteSpace(torrent.Category) ? null : torrent.Category,
-            EtaSeconds: eta);
+            EtaSeconds: eta,
+            OutputPath: string.IsNullOrWhiteSpace(torrent.ContentPath) ? null : torrent.ContentPath,
+            Error: torrent.State is "error" or "missingFiles" ? $"qBittorrent zgłosił błąd torrenta: {torrent.State}" : null);
     }
 
     public Task PauseAsync(string downloadId, CancellationToken ct = default) =>

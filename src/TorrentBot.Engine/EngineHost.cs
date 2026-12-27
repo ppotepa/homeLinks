@@ -503,7 +503,8 @@ public sealed class EngineHost : IEngine
                     ["confirmationToken"] = issued,
                     ["capabilityName"] = metadata.Name
                 },
-                Message: $"Confirmation required for '{metadata.Name}'. Token: {issued}",
+                Message: _capabilities.GetContract(metadata.Name)?.UserInteractions?.ConfirmationMessage
+                    ?? $"Potwierdź wykonanie polecenia: {metadata.Name}",
                 IsDryRun: invocation.IsDryRun));
     }
 

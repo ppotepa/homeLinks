@@ -12,10 +12,13 @@ fail() {
 }
 usage() {
   cat <<'USAGE_EOF'
-Usage: ./install.sh [--reinstall]
+Usage: ./install.sh [--reinstall] [--opencode-auto | --opencode-no-download | --opencode-container]
 
 Options:
   --reinstall  Reconfigure existing settings and recreate containers without deleting data directories.
+  --opencode-auto         Download OpenCode on the host if missing.
+  --opencode-no-download  Use existing native OpenCode if available.
+  --opencode-container    Use bundled OpenCode inside Docker.
   -h, --help   Show this help.
 
 Requires: Linux, Docker, and sudo access (or run as root) for system-level steps.
@@ -27,6 +30,9 @@ parse_args() {
       --reinstall)
         REINSTALL=true
         ;;
+      --opencode-auto) OPENCODE_MODE=yes ;;
+      --opencode-no-download) OPENCODE_MODE=no-download ;;
+      --opencode-container) OPENCODE_MODE=container ;;
       -h|--help)
         usage
         exit 0

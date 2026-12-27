@@ -11,8 +11,8 @@ public static class ConfirmationFormatting
         channel == RenderChannel.Telegram
             ?
             [
-                new RenderedButton("Confirm", $"pending:yes:{token}"),
-                new RenderedButton("Cancel", $"pending:no:{token}")
+                new RenderedButton("Potwierdź", $"pending:yes:{token}"),
+                new RenderedButton("Anuluj", $"pending:no:{token}")
             ]
             : null;
 }

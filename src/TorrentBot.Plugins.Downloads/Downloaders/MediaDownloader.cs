@@ -85,10 +85,19 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
             throw new InvalidOperationException("Pobieranie mediów jest wyłączone konfiguracją MEDIA_DOWNLOAD_ENABLED=false.");
         }
 
+        if (request.SourceFile is not null)
+            return StartSavedSummary(request);
+
         var url = ValidateUrl(request.Url);
-        var format = ParseFormat(request.MediaFormat);
+        var format = ParseFormat(request.MediaFormat ?? (request.SummaryMode is not null ? "subtitles" : null));
         var quality = ParseQuality(format, request.MediaQuality);
         var subtitles = ParseSubtitles(request.MediaSubtitles);
+        if (format == "subtitles")
+            subtitles ??= new SubtitleOptions("all", true);
+        if (request.SummaryMode is not null)
+            subtitles = (subtitles ?? new SubtitleOptions("all", true)) with { Summary = true };
+        var summaryMode = ParseSummaryMode(request.SummaryMode);
+        var summaryLanguage = ParseSummaryLanguage(request.SummaryLanguage);
         var storyboard = format == "storyboard" ? ParseStoryboardOptions(request) : null;
         var cookieFile = ResolveCookiesFile(url);
         LogProbe(url, $"starting cookies={(cookieFile is null ? "none" : CookieStem(url))}");
@@ -109,7 +118,8 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
 
         // yt-dlp reports a Twitch VOD whose broadcast is still running as live.
         // Its recorded part can still be transcribed from a playlist snapshot.
-        var recordingInProgress = probe.IsLive && format == "subtitles" && IsTwitchVodUrl(url) && _transcription.IsAvailable;
+        var recordingInProgress = probe.IsLive && format == "subtitles" && IsTwitchVodUrl(url)
+            && (_transcription.IsAvailable || HasMatchingCaptions(subtitles, probe));
         if (probe.IsLive && !recordingInProgress)
         {
             throw new InvalidOperationException(IsTwitchVodUrl(url)
@@ -119,7 +129,10 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
 
         // The limit guards the work actually done, so a short clip of a long VOD is allowed.
         var processedSeconds = clip is null ? probe.DurationSeconds : ClipLength(clip).TotalSeconds;
-        if (processedSeconds is null || processedSeconds > _maxDurationSeconds)
+        var withinMediaLimit = processedSeconds is not null && processedSeconds <= _maxDurationSeconds;
+        // Ready-made captions are small even for very long videos. Keep the
+        // duration guard for any actual media transfer or transcription.
+        if (!withinMediaLimit && !(format == "subtitles" && HasMatchingCaptions(subtitles, probe)))
         {
             throw new InvalidOperationException($"Materiał musi mieć znany czas trwania, a pobierany fragment nie może przekraczać {FormatHours(_maxDurationSeconds)}; użyj clip <start> <koniec>, aby wybrać krótszy zakres.");
         }
@@ -142,7 +155,10 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
             null,
             new CancellationTokenSource())
         {
-            RecordingInProgress = recordingInProgress
+            RecordingInProgress = recordingInProgress,
+            TranscriptionWithinLimit = withinMediaLimit,
+            SummaryMode = summaryMode,
+            SummaryLanguage = summaryLanguage
         };
         _downloads[id] = entry;
         Update(id, e => e with { Status = "queued" });
@@ -292,35 +308,95 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
             Directory.CreateDirectory(entry.TempDirectory);
             Update(entry.Id, e => e with { Status = "downloading" });
 
+            if (entry.SavedSubtitlePath is not null)
+            {
+                await SummarizeSavedFileAsync(entry, probe, timeout).ConfigureAwait(false);
+                return;
+            }
+
+            // Reuse a fresh extraction for caption/audio-only jobs. The JSON
+            // contains temporary signed URLs, so keep it in the job directory.
+            if (entry.Format == "subtitles" && probe.InfoJson is not null
+                && probe.CapturedAtUtc is { } captured && DateTimeOffset.UtcNow - captured < TimeSpan.FromMinutes(2))
+            {
+                entry.ProbeInfoPath = Path.Combine(entry.TempDirectory, "probe.json");
+                await File.WriteAllTextAsync(entry.ProbeInfoPath, probe.InfoJson, processToken).ConfigureAwait(false);
+                if (OperatingSystem.IsLinux())
+                    File.SetUnixFileMode(entry.ProbeInfoPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            var fetchCaptions = ShouldFetchCaptions(entry, probe);
+            if (entry.Format == "subtitles" && !fetchCaptions)
+                Log(entry, entry.Subtitles?.ForceTranscription == true
+                    ? "transcription explicitly requested; skipping caption request"
+                    : "no matching downloadable captions; skipping caption request");
+
             // A running broadcast has no captions yet, and yt-dlp would start
             // recording it from the live edge, so go straight to transcription.
-            if (!entry.RecordingInProgress)
+            if (entry.Format != "subtitles" || fetchCaptions)
             {
                 var outputTemplate = Path.Combine(entry.TempDirectory, $"{probe.Id}.%(ext)s");
-                var arguments = BuildDownloadArguments(entry, outputTemplate);
-                var process = StartProcess(_ytDlpPath, arguments, entry.TempDirectory);
-                entry.Process = process;
-
-                var processOutput = await ReadProcessAsync(process, entry, processToken).ConfigureAwait(false);
+                if (entry.Format == "subtitles")
+                    Log(entry, $"caption-only download languages={SubtitleLanguageSelector(entry, probe)}");
+                var (exitCode, processOutput) = await RunDownloadAttemptAsync(entry, outputTemplate, probe, fetchCaptions, processToken).ConfigureAwait(false);
+                if (exitCode != 0 && entry.Format == "subtitles" && entry.ProbeInfoPath is not null
+                    && !processToken.IsCancellationRequested && !HasSubtitleFiles(entry.TempDirectory)
+                    && (processOutput.Error.Contains("HTTP Error 403", StringComparison.OrdinalIgnoreCase)
+                        || processOutput.Error.Contains("HTTP Error 404", StringComparison.OrdinalIgnoreCase)))
+                {
+                    Log(entry, "cached subtitle source expired or unavailable; refreshing metadata once");
+                    entry.ProbeInfoPath = null;
+                    (exitCode, processOutput) = await RunDownloadAttemptAsync(entry, outputTemplate, probe, fetchCaptions, processToken).ConfigureAwait(false);
+                }
                 if (timeout.IsCancellationRequested && !entry.Cancellation.IsCancellationRequested)
                 {
                     throw new OperationCanceledException(processToken);
                 }
-                if (process.ExitCode != 0 || entry.Cancellation.IsCancellationRequested)
+                if (exitCode != 0 && !entry.Cancellation.IsCancellationRequested
+                    && entry.Format != "subtitles" && fetchCaptions
+                    && processOutput.Error.Contains("Unable to download video subtitles", StringComparison.OrdinalIgnoreCase)
+                    && entry.Subtitles?.CaptionsOnly != true && _transcription.IsAvailable)
+                {
+                    Log(entry, "caption request failed; continuing explicitly requested media without captions, then transcribing its audio");
+                    (exitCode, processOutput) = await RunDownloadAttemptAsync(entry, outputTemplate, probe, false, processToken).ConfigureAwait(false);
+                }
+                if (exitCode != 0 || entry.Cancellation.IsCancellationRequested)
                 {
                     var error = Tail(string.IsNullOrWhiteSpace(processOutput.Error)
                         ? processOutput.StandardOutput
                         : processOutput.Error);
-                    var message = string.IsNullOrWhiteSpace(error) ? $"yt-dlp zakończył się kodem {process.ExitCode}." : error;
-                    Log(entry, $"yt-dlp failed exit={process.ExitCode}: {message}");
-                    Update(entry.Id, e => e with { Error = message });
-                    Update(entry.Id, e => e with { Status = entry.Cancellation.IsCancellationRequested ? "cancelled" : "failed" });
-                    return;
+                    var message = string.IsNullOrWhiteSpace(error) ? $"yt-dlp zakończył się kodem {exitCode}." : error;
+                    var mayTranscribeSubtitles = !entry.Cancellation.IsCancellationRequested
+                        && entry.Format.Equals("subtitles", StringComparison.OrdinalIgnoreCase)
+                        && entry.Subtitles is not null
+                        && !entry.Subtitles.CaptionsOnly
+                        && entry.TranscriptionWithinLimit
+                        && _transcription.IsAvailable;
+                    var hasUsableSubtitles = !entry.Cancellation.IsCancellationRequested
+                        && entry.Format.Equals("subtitles", StringComparison.OrdinalIgnoreCase)
+                        && HasSubtitleFiles(entry.TempDirectory);
+                    if (mayTranscribeSubtitles || hasUsableSubtitles)
+                    {
+                        Log(entry, $"yt-dlp subtitle fetch failed exit={exitCode}; continuing with {(hasUsableSubtitles ? "downloaded subtitles" : "speech transcription")}: {message}");
+                    }
+                    else
+                    {
+                        Log(entry, $"yt-dlp failed exit={exitCode}: {message}");
+                        Update(entry.Id, e => e with { Error = message });
+                        Update(entry.Id, e => e with { Status = entry.Cancellation.IsCancellationRequested ? "cancelled" : "failed" });
+                        return;
+                    }
                 }
+                if (exitCode == 0 && entry.Format == "subtitles")
+                    Log(entry, $"caption-only download completed files={Directory.EnumerateFiles(entry.TempDirectory, "*.srt").Count()}");
             }
 
             if (entry.Subtitles is not null && !HasSubtitleFiles(entry.TempDirectory))
             {
+                if (entry.Subtitles.CaptionsOnly)
+                    throw new InvalidOperationException("Brak dostępnych napisów w wybranym języku (tryb captions-only).");
+                if (!entry.TranscriptionWithinLimit)
+                    throw new InvalidOperationException($"Brak gotowych napisów, a transkrypcja przekracza limit {FormatHours(_maxDurationSeconds)}. Wybierz fragment przez clip <start> <koniec>.");
                 await TranscribeMissingSubtitlesAsync(entry, probe, timeout).ConfigureAwait(false);
             }
 
@@ -344,7 +420,7 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
             {
                 var subtitleDestination = MoveSubtitles(entry, probe, null);
                 var subtitleSize = new FileInfo(subtitleDestination).Length;
-                var subtitleSummary = PlaceSummary(summary, subtitleDestination);
+                var subtitleSummary = PlaceSummary(summary, subtitleDestination, entry.SummaryMode);
                 Update(entry.Id, e => e with
                 {
                     SummaryPath = subtitleSummary,
@@ -409,7 +485,7 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
                     subtitlePath,
                     processToken).ConfigureAwait(false);
                 var storyboardSize = new FileInfo(storyboardResult.ArtifactPath).Length;
-                var storyboardSummary = PlaceSummary(summary, storyboardResult.ArtifactPath);
+                var storyboardSummary = PlaceSummary(summary, storyboardResult.ArtifactPath, entry.SummaryMode);
                 Update(entry.Id, e => e with
                 {
                     SummaryPath = storyboardSummary,
@@ -447,7 +523,7 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
                 MoveSubtitles(entry, probe, destination);
             }
             var size = new FileInfo(destination).Length;
-            var mediaSummary = PlaceSummary(summary, destination);
+            var mediaSummary = PlaceSummary(summary, destination, entry.SummaryMode);
             Update(entry.Id, e => e with
             {
                 SummaryPath = mediaSummary,
@@ -503,7 +579,36 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
             throw new InvalidOperationException("Playlisty nie są obsługiwane — podaj bezpośredni link do materiału.");
         }
 
-        return new MediaProbe(id ?? Guid.NewGuid().ToString("N"), title ?? "media", duration, live);
+        var knownProvider = IsYoutubeUrl(url) || IsTwitchUrl(url);
+        var hasMetadata = root.TryGetProperty("formats", out _) || root.TryGetProperty("subtitles", out _) || root.TryGetProperty("automatic_captions", out _);
+        bool? hasAudioOnly = root.TryGetProperty("formats", out var formats) && formats.ValueKind == JsonValueKind.Array
+            ? formats.EnumerateArray().Any(format => format.TryGetProperty("vcodec", out var video) && video.GetString() == "none"
+                && (!format.TryGetProperty("acodec", out var audio) || audio.GetString() != "none"))
+            : null;
+        return new MediaProbe(id ?? Guid.NewGuid().ToString("N"), title ?? "media", duration, live,
+            CaptionLanguages(root, "subtitles"), CaptionLanguages(root, "automatic_captions"),
+            knownProvider && hasMetadata, knownProvider && hasMetadata ? output : null, DateTimeOffset.UtcNow, hasAudioOnly);
+    }
+
+    private static string[] CaptionLanguages(JsonElement root, string property) =>
+        root.TryGetProperty(property, out var captions) && captions.ValueKind == JsonValueKind.Object
+            ? captions.EnumerateObject().Select(item => item.Name).ToArray()
+            : [];
+
+    private async Task<(int ExitCode, ProcessOutput Output)> RunDownloadAttemptAsync(
+        MediaEntry entry, string outputTemplate, MediaProbe probe, bool fetchCaptions, CancellationToken ct)
+    {
+        using var process = StartProcess(_ytDlpPath, BuildDownloadArguments(entry, outputTemplate, probe, fetchCaptions), entry.TempDirectory!);
+        entry.Process = process;
+        try
+        {
+            var output = await ReadProcessAsync(process, entry, ct).ConfigureAwait(false);
+            return (process.ExitCode, output);
+        }
+        finally
+        {
+            entry.Process = null;
+        }
     }
 
     private async Task<ProcessOutput> ReadProcessAsync(Process process, MediaEntry entry, CancellationToken processToken)
@@ -537,7 +642,7 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
         return output.ToString();
     }
 
-    private string[] BuildDownloadArguments(MediaEntry entry, string outputTemplate)
+    private string[] BuildDownloadArguments(MediaEntry entry, string outputTemplate, MediaProbe probe, bool fetchCaptions)
     {
         var args = new List<string>
         {
@@ -545,13 +650,13 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
         };
         AddProviderArguments(args, entry.Url);
         AddCookieArguments(args, entry.Url);
-        if (entry.Clip is not null)
+        if (entry.Clip is not null && entry.Format != "subtitles")
         {
             args.AddRange(["--download-sections", $"*{entry.Clip.Start}-{entry.Clip.End}", "--force-keyframes-at-cuts"]);
         }
-        if (entry.Subtitles is not null)
+        if (fetchCaptions && entry.Subtitles is not null)
         {
-            args.AddRange(["--write-subs", "--sub-langs", entry.Subtitles.Languages, "--convert-subs", "srt"]);
+            args.AddRange(["--write-subs", "--sub-langs", SubtitleLanguageSelector(entry, probe), "--convert-subs", "srt"]);
             if (entry.Subtitles.IncludeAuto)
             {
                 args.Add("--write-auto-subs");
@@ -586,8 +691,60 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
             args.AddRange(["-f", formatSelector, "--merge-output-format", "mp4"]);
         }
 
-        args.AddRange(["-o", outputTemplate, entry.Url]);
+        args.AddRange(["-o", outputTemplate]);
+        AddSourceArguments(args, entry);
         return args.ToArray();
+    }
+
+    private static void AddSourceArguments(List<string> args, MediaEntry entry)
+    {
+        if (entry.ProbeInfoPath is not null)
+            args.AddRange(["--load-info-json", entry.ProbeInfoPath]);
+        else
+            args.Add(entry.Url);
+    }
+
+    private static bool ShouldFetchCaptions(MediaEntry entry, MediaProbe probe)
+    {
+        var subtitles = entry.Subtitles;
+        if (subtitles is null || subtitles.ForceTranscription)
+            return false;
+        if (!probe.HasCaptionMetadata)
+            return !entry.RecordingInProgress;
+        return HasMatchingCaptions(subtitles, probe);
+    }
+
+    private static bool HasMatchingCaptions(SubtitleOptions? subtitles, MediaProbe probe)
+    {
+        if (subtitles is null || subtitles.ForceTranscription) return false;
+        var available = (probe.ManualCaptions ?? []).Concat(subtitles.IncludeAuto ? probe.AutomaticCaptions ?? [] : []);
+        return subtitles.Languages == "all"
+            ? available.Any()
+            : subtitles.Languages.Split(',').Any(language => available.Any(track => MatchesCaptionLanguage(track, language)));
+    }
+
+    private static bool MatchesCaptionLanguage(string track, string language) =>
+        track.Equals(language, StringComparison.OrdinalIgnoreCase)
+        || track.StartsWith(language + "-", StringComparison.OrdinalIgnoreCase);
+
+    private static string SubtitleLanguageSelector(MediaEntry entry, MediaProbe probe)
+    {
+        var subtitles = entry.Subtitles!;
+        if (!(IsYoutubeUrl(entry.Url) || IsTwitchUrl(entry.Url)) || subtitles.Languages == "all")
+            return subtitles.Languages;
+
+        // Prefer manually supplied captions, then original automatic captions.
+        // YouTube often rejects automatically translated tracks with HTTP 429.
+        return string.Join(',', subtitles.Languages.Split(',').Select(language =>
+            probe.ManualCaptions?.FirstOrDefault(track => track.Equals(language, StringComparison.OrdinalIgnoreCase))
+            ?? probe.ManualCaptions?.FirstOrDefault(track => MatchesCaptionLanguage(track, language))
+            ?? (subtitles.IncludeAuto
+                ? probe.AutomaticCaptions?.FirstOrDefault(track => track.Equals(language + "-orig", StringComparison.OrdinalIgnoreCase))
+                  ?? probe.AutomaticCaptions?.FirstOrDefault(track => MatchesCaptionLanguage(track, language) && track.EndsWith("-orig", StringComparison.OrdinalIgnoreCase))
+                  ?? probe.AutomaticCaptions?.FirstOrDefault(track => track.Equals(language, StringComparison.OrdinalIgnoreCase))
+                  ?? probe.AutomaticCaptions?.FirstOrDefault(track => MatchesCaptionLanguage(track, language))
+                : null)
+            ?? language));
     }
 
     private static void AddProviderArguments(List<string> args, string url)
@@ -635,6 +792,11 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
         && (uri.Host.Equals("youtube.com", StringComparison.OrdinalIgnoreCase)
             || uri.Host.Equals("youtu.be", StringComparison.OrdinalIgnoreCase)
             || uri.Host.EndsWith(".youtube.com", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsTwitchUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.Host.Equals("twitch.tv", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.EndsWith(".twitch.tv", StringComparison.OrdinalIgnoreCase));
 
     private static string Tail(string value)
     {
@@ -748,14 +910,18 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
         var fast = values.Contains("fast", StringComparer.Ordinal);
         var summary = values.Contains("summary", StringComparer.Ordinal);
         var best = values.Contains("best", StringComparer.Ordinal);
-        var languages = values.Where(value => value is not "auto" and not "all" and not "fast" and not "summary" and not "best").ToArray();
+        var captionsOnly = values.Contains("captions-only", StringComparer.Ordinal);
+        var forceTranscription = values.Contains("transcribe", StringComparer.Ordinal);
+        if (captionsOnly && forceTranscription)
+            throw new ArgumentException("Tryby captions-only i transcribe wzajemnie się wykluczają.");
+        var languages = values.Where(value => value is not "auto" and not "all" and not "fast" and not "summary" and not "best" and not "captions-only" and not "transcribe").ToArray();
         if (languages.Any(language => !System.Text.RegularExpressions.Regex.IsMatch(language, "^[a-z]{2,3}(?:-[a-z]+)?$")))
         {
             throw new ArgumentException("Języki napisów muszą mieć format en, pl lub de.");
         }
 
         // "best" outranks "fast": the slower, more accurate model was asked for.
-        return new SubtitleOptions(languages.Length == 0 ? "all" : string.Join(',', languages), includeAuto, fast && !best, summary, best);
+        return new SubtitleOptions(languages.Length == 0 ? "all" : string.Join(',', languages), includeAuto, fast && !best, summary, best, captionsOnly, forceTranscription);
     }
 
     private static StoryboardOptions ParseStoryboardOptions(DownloadStartRequest request)
@@ -951,7 +1117,7 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
     private string MoveSubtitles(MediaEntry entry, MediaProbe probe, string? mediaDestination)
     {
         var subtitles = Directory.EnumerateFiles(entry.TempDirectory!)
-            .Where(path => path.EndsWith(".srt", StringComparison.OrdinalIgnoreCase))
+            .Where(path => path.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) && new FileInfo(path).Length > 0)
             .ToList();
         if (subtitles.Count == 0)
         {
@@ -969,6 +1135,8 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
         foreach (var subtitle in subtitles)
         {
             var language = Path.GetFileNameWithoutExtension(subtitle).Split('.').LastOrDefault();
+            if (IsYoutubeUrl(entry.Url) && language?.EndsWith("-orig", StringComparison.OrdinalIgnoreCase) == true)
+                language = language[..^5];
             var destination = NextAvailableSubtitlePath(baseName, language ?? "sub");
             File.Move(subtitle, destination);
             firstDestination ??= destination;
@@ -1071,13 +1239,17 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
         try { if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory)) Directory.Delete(directory, true); } catch { }
     }
 
-    private sealed record MediaProbe(string Id, string Title, double? DurationSeconds, bool IsLive);
+    private sealed record MediaProbe(string Id, string Title, double? DurationSeconds, bool IsLive,
+        string[]? ManualCaptions = null, string[]? AutomaticCaptions = null,
+        bool HasCaptionMetadata = false, string? InfoJson = null, DateTimeOffset? CapturedAtUtc = null,
+        bool? HasAudioOnly = null);
     private sealed record ProcessOutput(string StandardOutput, string Error);
     private sealed record MediaClip(string Start, string End);
     /// <param name="Fast">Transcribe with the faster, less accurate model when the source has no captions.</param>
     /// <param name="Summary">Also write a text summary of the subtitles with an OpenCode model.</param>
     /// <param name="Best">Transcribe with the most accurate configured model (MEDIA_TRANSCRIBE_BEST_MODEL), several times slower.</param>
-    private sealed record SubtitleOptions(string Languages, bool IncludeAuto, bool Fast = false, bool Summary = false, bool Best = false);
+    private sealed record SubtitleOptions(string Languages, bool IncludeAuto, bool Fast = false, bool Summary = false, bool Best = false,
+        bool CaptionsOnly = false, bool ForceTranscription = false);
 
     private sealed record MediaEntry
     {
@@ -1120,10 +1292,16 @@ public sealed partial class MediaDownloader : IDownloader, IDisposable
         public string? SummaryPath { get; set; }
         /// <summary>Why a requested summary is missing.</summary>
         public string? SummaryError { get; set; }
+        public string SummaryMode { get; init; } = "normal";
+        public string? SummaryLanguage { get; init; }
+        public string? SavedSubtitlePath { get; init; }
+        public double? SummaryOffsetSeconds { get; init; }
         public CancellationTokenSource Cancellation { get; }
         /// <summary>A Twitch VOD whose broadcast is still running; only its recorded part is read.</summary>
         public bool RecordingInProgress { get; init; }
+        public bool TranscriptionWithinLimit { get; init; } = true;
         public Process? Process { get; set; }
         public string? TempDirectory { get; set; }
+        public string? ProbeInfoPath { get; set; }
     }
 }

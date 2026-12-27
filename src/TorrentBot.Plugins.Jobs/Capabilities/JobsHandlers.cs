@@ -24,6 +24,7 @@ public sealed class JobsListHandler : ICapabilityHandler
                 ["type"] = job.Type,
                 ["status"] = job.Status.ToString(),
                 ["progress"] = job.Progress,
+                ["stage"] = job.Metadata?.GetValueOrDefault("DownloadStage"),
                 ["ownerUserId"] = job.OwnerUserId,
                 ["externalId"] = job.ExternalId,
                 ["createdAt"] = job.CreatedAt,
@@ -35,7 +36,7 @@ public sealed class JobsListHandler : ICapabilityHandler
         return Task.FromResult(new CapabilityResult(
             Success: true,
             Data: new Dictionary<string, object?> { ["jobs"] = jobs, ["count"] = jobs.Count },
-            Message: $"Listed {jobs.Count} job(s).",
+            Message: $"Zadania: {jobs.Count}",
             IsDryRun: context.IsDryRun));
     }
 }

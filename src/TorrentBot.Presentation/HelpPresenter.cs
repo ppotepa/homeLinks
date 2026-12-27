@@ -16,15 +16,12 @@ public sealed class HelpPresenter : IArtifactPresenter
         var data = (Dictionary<string, object?>)text.Data!;
         var capabilities = ExtractCapabilities(data["capabilities"]);
         var profile = Value(data, "profile", "USER");
-        var available = Value(data, "availableCount", capabilities.Count.ToString());
         var allowlisted = data.TryGetValue("isAllowlisted", out var listed)
             && listed is bool isListed && isListed;
         var lines = new List<string>
         {
-            allowlisted ? $"Profil ACL: {profile} (allowlista)" : "Dostep: publiczny (poza allowlista)",
-            $"Dostepne komendy: {available}",
-            string.Empty,
-            $"Dostepne komendy ({capabilities.Count}):",
+            allowlisted ? $"Profil ACL: {profile} (lista dozwolonych)" : "Dostęp: publiczny (poza listą dozwolonych)",
+            $"Dostępne komendy ({capabilities.Count}):",
             string.Empty
         };
 
@@ -36,7 +33,7 @@ public sealed class HelpPresenter : IArtifactPresenter
             lines.Add(group.Key.ToUpperInvariant());
             foreach (var capability in group.OrderBy(c => c.Command, StringComparer.OrdinalIgnoreCase))
             {
-                lines.Add($"  {capability.Command,-22} {Trim(capability.Description, 48)}");
+                lines.Add($"  {capability.Command,-22} {Trim(CommandDescriptions.Describe(capability.Command, capability.Description), 48)}");
             }
 
             lines.Add(string.Empty);
@@ -49,12 +46,12 @@ public sealed class HelpPresenter : IArtifactPresenter
 
         if (allowlisted)
         {
-            lines.Add("Dostep do pluginow: /plugins");
-            lines.Add("Wiecej szczegolow: /capabilities");
+            lines.Add("Dostęp do wtyczek: /plugins");
+            lines.Add("Więcej szczegółów: /capabilities");
         }
         else
         {
-            lines.Add("Aby uzyskac pelny dostep, skontaktuj sie z administratorem.");
+            lines.Add("Aby uzyskać pełny dostęp, skontaktuj się z administratorem.");
         }
 
         return new RenderedOutput(string.Join('\n', lines));

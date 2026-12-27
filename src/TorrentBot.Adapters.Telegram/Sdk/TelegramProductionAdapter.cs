@@ -19,6 +19,7 @@ public sealed class TelegramProductionAdapter
     private readonly TelegramBotHost _host;
     private readonly ITelegramMessenger _messenger;
     private readonly AclService _acl;
+    private readonly int _maxMessageLength;
     private readonly VerbositySettingsStore _verbositySettings;
     private readonly ConcurrentDictionary<long, MediaSelection> _mediaSelections = new();
 
@@ -28,8 +29,10 @@ public sealed class TelegramProductionAdapter
         AclService? acl = null,
         VerbositySettingsStore? verbositySettings = null,
         IInvocationPipeline? pipeline = null,
-        ArtifactPresentation? presentation = null)
+        ArtifactPresentation? presentation = null,
+        int maxMessageLength = TelegramMessageLimits.MaxMessageLength)
     {
+        _maxMessageLength = maxMessageLength;
         _messenger = messenger;
         _acl = acl ?? AclService.FromEnvironment();
         _verbositySettings = verbositySettings ?? new VerbositySettingsStore();
@@ -213,14 +216,14 @@ public sealed class TelegramProductionAdapter
             var buttons = renderedButtons
                 .Select(b => new TelegramInlineButton(b.Text, b.CallbackData))
                 .ToArray();
-            await _messenger.SendTextAsync(mapped.ChatId, TelegramMessageLimits.Truncate(rendered.Text), buttons, ct).ConfigureAwait(false);
+            await _messenger.SendTextAsync(mapped.ChatId, TelegramMessageLimits.Truncate(rendered.Text, _maxMessageLength), buttons, ct).ConfigureAwait(false);
             return rendered.Text;
         }
 
         var finalText = verbosity >= VerbosityLevel.Full
             ? BuildVerboseResponse(mapped, response, rendered, formatter)
             : rendered?.Text ?? response.Message;
-        finalText = TelegramMessageLimits.Truncate(finalText);
+        finalText = TelegramMessageLimits.Truncate(finalText, _maxMessageLength);
 
         if (rendered?.Buttons is { Count: > 0 } actionButtons)
         {
@@ -235,7 +238,7 @@ public sealed class TelegramProductionAdapter
 
             var buttons = actionButtons.Select(b => new TelegramInlineButton(b.Text, b.CallbackData)).ToArray();
             var actionText = verbosity >= VerbosityLevel.Full
-                ? TelegramMessageLimits.Truncate(rendered?.Text ?? response.Message)
+                ? TelegramMessageLimits.Truncate(rendered?.Text ?? response.Message, _maxMessageLength)
                 : finalText;
             await DeliverTextAsync(mapped.ChatId, progressMessageId, actionText, buttons, ct).ConfigureAwait(false);
             return actionText;
@@ -445,6 +448,12 @@ public sealed class TelegramProductionAdapter
         }
 
         url = urlToken!;
+        // Summary implies subtitles even when the user omitted the format.
+        if (SlashCommandRouting.ParseParameters("/download_media", string.Join(' ', tokens.SkipWhile(token => token != urlToken)))
+            is { } mediaParameters && mediaParameters.TryGetValue("format", out var explicitFormat))
+        {
+            format = explicitFormat?.ToString();
+        }
         foreach (var token in tokens)
         {
             var separator = token.IndexOf('=');
@@ -499,7 +508,7 @@ public sealed class TelegramProductionAdapter
         IReadOnlyList<TelegramInlineButton>? buttons,
         CancellationToken ct)
     {
-        var safeText = TelegramMessageLimits.Truncate(text);
+        var safeText = TelegramMessageLimits.Truncate(text, _maxMessageLength);
         try
         {
             await _messenger.EditTextAsync(chatId, messageId, safeText, buttons, ct).ConfigureAwait(false);

@@ -5,7 +5,10 @@ using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using TorrentBot.Adapters.Telegram.Sdk;
+using TorrentBot.Adapters.Telegram.Terminal;
+using TorrentBot.Adapters.Telegram.Verbosity;
 using TorrentBot.Bootstrap;
+using TorrentBot.Engine.Files;
 using TorrentBot.Plugins.Tools;
 using Telegram.Bot;
 using Telegram.Bot.Types;
@@ -23,7 +26,8 @@ public static class Program
 
         var token = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN")
             ?? Environment.GetEnvironmentVariable("TORRENTBOT_TELEGRAM_TOKEN");
-        if (string.IsNullOrWhiteSpace(token))
+        var chatOptions = TerminalChatOptions.FromEnvironment();
+        if (string.IsNullOrWhiteSpace(token) && chatOptions is null)
         {
             return await TelegramHostHarness.RunAsync().ConfigureAwait(false);
         }
@@ -35,9 +39,11 @@ public static class Program
             cts.Cancel();
         };
 
-        var client = new TelegramBotClient(token);
-        var messenger = new TelegramBotSdkMessenger(client);
-        var engine = EngineBootstrap.Create(completionNotifier: new TelegramDownloadCompletionNotifier(messenger));
+        // Telegram and the terminal chat are independent; either one can run alone.
+        var client = string.IsNullOrWhiteSpace(token) ? null : new TelegramBotClient(token);
+        var messenger = client is null ? null : new TelegramBotSdkMessenger(client);
+        var terminal = chatOptions is null ? null : new TerminalMessenger(chatOptions.FilesDirectory, FileLinks.FromEnvironment());
+        var engine = EngineBootstrap.Create(completionNotifier: new ChatCompletionNotifier(messenger, terminal));
         using var loggerFactory = LoggerFactory.Create(builder =>
         {
             builder.AddSimpleConsole(options => options.SingleLine = true);
@@ -46,7 +52,40 @@ public static class Program
         engine.SetLoggerFactory(loggerFactory);
         await engine.StartAsync(cts.Token).ConfigureAwait(false);
         await CapabilityManifestExporter.ExportIfConfiguredAsync(engine, cts.Token).ConfigureAwait(false);
-        var adapter = new TelegramProductionAdapter(engine, messenger);
+
+        Task? chatTask = null;
+        if (chatOptions is not null && terminal is not null)
+        {
+            // Progress lines cannot be edited in place on a terminal, so they are opt-in there.
+            var verbosity = new VerbositySettingsStore();
+            verbosity.Set(TerminalMessenger.ChatId, VerbosityLevel.Off);
+            var chat = new TerminalChatServer(
+                new TelegramProductionAdapter(engine, terminal, verbositySettings: verbosity, maxMessageLength: 1_000_000),
+                terminal, chatOptions, engine.GetService<RecentFiles>());
+            chat.Start();
+            Console.WriteLine($"[chat] listening on {chatOptions.Bind}:{chat.Port} as {chatOptions.UserId}");
+            chatTask = chat.RunAsync(cts.Token);
+            _ = new TerminalNotifications(terminal).WatchProgressAsync(engine, cts.Token);
+        }
+
+        if (engine.GetService<FileLinks>() is { } links)
+        {
+            _ = Task.Run(() => RunFileShareAsync(links, terminal, cts.Token), cts.Token);
+        }
+        if (engine.GetService<ReminderMonitor>() is { } reminders)
+        {
+            _ = Task.Run(() => reminders.RunAsync(async reminder =>
+            {
+                if (terminal is not null && reminder.UserId == chatOptions?.UserId)
+                {
+                    terminal.Post(TerminalNotifications.Bell + reminder.Describe());
+                    return true;
+                }
+                if (messenger is null || !long.TryParse(reminder.UserId, out var chatId)) return false;
+                await messenger.SendTextAsync(chatId, reminder.Describe(), ct: cts.Token).ConfigureAwait(false);
+                return true;
+            }, cts.Token), cts.Token);
+        }
 
         Task? shortenerTask = null;
         Task? trackingTask = null;
@@ -59,13 +98,14 @@ public static class Program
         {
             trackingTask = Task.Run(() => trackingMonitor.RunAsync(async (shipment, update) =>
             {
-                if (!long.TryParse(shipment.UserId, out var chatId)) return;
                 var label = string.IsNullOrWhiteSpace(shipment.Label) ? shipment.Number : shipment.Label;
-                await messenger.SendTextAsync(chatId, $"📦 {label} — {update.Status}\n{update.Description}", ct: cts.Token).ConfigureAwait(false);
+                var text = $"📦 {label} — {update.Status}\n{update.Description}";
+                if (terminal is not null && shipment.UserId == chatOptions?.UserId)
+                    await terminal.SendTextAsync(TerminalMessenger.ChatId, text, ct: cts.Token).ConfigureAwait(false);
+                if (messenger is not null && long.TryParse(shipment.UserId, out var chatId))
+                    await messenger.SendTextAsync(chatId, text, ct: cts.Token).ConfigureAwait(false);
             }, cts.Token), cts.Token);
         }
-
-        _ = await client.GetMe(cts.Token).ConfigureAwait(false);
 
         var enableTestEndpoint = string.Equals(
             Environment.GetEnvironmentVariable("TORRENTBOT_ENABLE_TEST_ENDPOINT"),
@@ -86,35 +126,22 @@ public static class Program
             }
         }
 
-        var offset = 0;
-        using var updateSlots = new SemaphoreSlim(8, 8);
-        var updateTasks = new ConcurrentBag<Task>();
-        while (!cts.Token.IsCancellationRequested)
+        if (client is not null && messenger is not null)
         {
             try
             {
-                var updates = await client.GetUpdates(offset, timeout: 10, cancellationToken: cts.Token).ConfigureAwait(false);
-                foreach (var update in updates)
-                {
-                    offset = update.Id + 1;
-                    // Do not let a long-running tool (for example chiptune rendering)
-                    // block polling. Telegram commands must remain responsive.
-                    updateTasks.Add(DispatchUpdateAsync(update, adapter, updateSlots, cts.Token));
-                }
+                await PollTelegramAsync(client, new TelegramProductionAdapter(engine, messenger), cts.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (Exception exception) when (chatTask is not null)
             {
-                break;
-            }
-            catch (Exception exception)
-            {
-                Console.Error.WriteLine($"[telegram] polling failed: {exception.GetType().Name}: {exception.Message}");
-                await Task.Delay(1000, cts.Token).ConfigureAwait(false);
+                // A bad token or a Telegram outage must not take the terminal chat down.
+                Console.Error.WriteLine($"[telegram] stopped: {exception.GetType().Name}: {exception.Message}");
             }
         }
-
-        try { await Task.WhenAll(updateTasks).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+        if (chatTask is not null)
+        {
+            await chatTask.ConfigureAwait(false);
+        }
 
         await engine.StopAsync(CancellationToken.None).ConfigureAwait(false);
         if (shortenerTask is not null)
@@ -128,6 +155,42 @@ public static class Program
             catch (OperationCanceledException) { }
         }
         return 0;
+    }
+
+    private static async Task PollTelegramAsync(TelegramBotClient client, TelegramProductionAdapter adapter, CancellationToken ct)
+    {
+        _ = await client.GetMe(ct).ConfigureAwait(false);
+
+        var offset = 0;
+        using var updateSlots = new SemaphoreSlim(8, 8);
+        var updateTasks = new ConcurrentBag<Task>();
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var updates = await client.GetUpdates(offset, timeout: 10, cancellationToken: ct).ConfigureAwait(false);
+                foreach (var update in updates)
+                {
+                    offset = update.Id + 1;
+                    // Do not let a long-running tool (for example chiptune rendering)
+                    // block polling. Telegram commands must remain responsive.
+                    updateTasks.Add(DispatchUpdateAsync(update, adapter, updateSlots, ct));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine($"[telegram] polling failed: {exception.GetType().Name}: {exception.Message}");
+                try { await Task.Delay(1000, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+
+        try { await Task.WhenAll(updateTasks).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private static async Task DispatchUpdateAsync(
@@ -152,6 +215,26 @@ public static class Program
         catch (Exception ex)
         {
             Console.WriteLine($"[telegram] update {update.Id} failed: {ex}");
+        }
+    }
+
+    private static async Task RunFileShareAsync(FileLinks links, TerminalMessenger? terminal, CancellationToken ct)
+    {
+        var bind = Environment.GetEnvironmentVariable("TORRENTBOT_FILES_BIND_URL") is { Length: > 0 } url ? url : "http://0.0.0.0:8090";
+        try
+        {
+            await using var app = FileShareServer.Create(bind, links, path =>
+            {
+                terminal?.Post($"{TerminalNotifications.Bell}📥 Odebrano plik.\n{terminal.DescribeFile(path)}\n   Numer do poleceń pokaże /files.");
+                return Task.CompletedTask;
+            });
+            Console.WriteLine($"[files] serving links on {bind}");
+            await app.RunAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!ct.IsCancellationRequested)
+        {
+            // The chat keeps working without links.
+            Console.Error.WriteLine($"[files] stopped: {exception.GetType().Name}: {exception.Message}");
         }
     }
 

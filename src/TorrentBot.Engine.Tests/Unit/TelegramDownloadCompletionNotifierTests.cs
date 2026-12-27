@@ -72,6 +72,8 @@ public sealed class TelegramDownloadCompletionNotifierTests
             for (var attempt = 0; attempt < 50 && messenger.Sent.Count == 0; attempt++)
                 await Task.Delay(10);
 
+            var document = Assert.Single(messenger.Documents);
+            Assert.EndsWith(".srt", document.FileName, StringComparison.OrdinalIgnoreCase);
             Assert.Equal("Brak streszczenia: limit", Assert.Single(messenger.Sent).Text);
         }
         finally

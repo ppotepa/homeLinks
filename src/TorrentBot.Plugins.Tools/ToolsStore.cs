@@ -62,7 +62,22 @@ CREATE INDEX IF NOT EXISTS idx_chiptune_sessions_owner ON chiptune_sessions(user
     private async Task<long> AddReminderInternal(string u,string b,DateTimeOffset d){using var c=Open();using var x=c.CreateCommand();x.CommandText="INSERT INTO reminders(user_id,body,due) VALUES($u,$b,$d);SELECT last_insert_rowid();";P(x,"$u",u);P(x,"$b",b);P(x,"$d",d.ToString("O"));return(long)(await x.ExecuteScalarAsync()??0);}
     public async Task<object[]> ListReminders(string u)=>await ListScheduled(u,false);
     public async Task<object[]> ListTimers(string u)=>await ListScheduled(u,true);
-    private async Task<object[]> ListScheduled(string u,bool timers){using var c=Open();using var x=c.CreateCommand();x.CommandText=timers?"SELECT id,body,due FROM reminders WHERE user_id=$u AND done=0 AND body LIKE 'TIMER:%' ORDER BY due":"SELECT id,body,due FROM reminders WHERE user_id=$u AND done=0 AND body NOT LIKE 'TIMER:%' ORDER BY due";P(x,"$u",u);var a=new List<object>();using var r=await x.ExecuteReaderAsync();while(await r.ReadAsync())a.Add($"#{r.GetInt64(0)} {r.GetString(1).Replace("TIMER: ","")} (due {r.GetString(2)})");return a.ToArray();}
+    private async Task<object[]> ListScheduled(string u,bool timers){using var c=Open();using var x=c.CreateCommand();x.CommandText=timers?"SELECT id,body,due FROM reminders WHERE user_id=$u AND done=0 AND body LIKE 'TIMER:%' ORDER BY due":"SELECT id,body,due FROM reminders WHERE user_id=$u AND done=0 AND body NOT LIKE 'TIMER:%' ORDER BY due";P(x,"$u",u);var a=new List<object>();using var r=await x.ExecuteReaderAsync();while(await r.ReadAsync())a.Add($"#{r.GetInt64(0)} {r.GetString(1).Replace("TIMER: ","")} ({DateTimeOffset.Parse(r.GetString(2)).ToLocalTime():yyyy-MM-dd HH:mm})");return a.ToArray();}
+    public async Task<IReadOnlyList<Reminder>> DueReminders(DateTimeOffset now)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id,user_id,body,due FROM reminders WHERE done=0";
+        var due = new List<Reminder>();
+        using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var reminder = new Reminder(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), DateTimeOffset.Parse(reader.GetString(3)));
+            if (reminder.Due <= now) due.Add(reminder);
+        }
+        return due;
+    }
+    public async Task CompleteReminder(Reminder reminder)=>await Simple("UPDATE reminders SET done=1 WHERE id=$i AND user_id=$u",reminder.UserId,reminder.Id);
     public async Task DeleteReminder(string u,long id)=>await Simple("DELETE FROM reminders WHERE id=$i AND user_id=$u",u,id);
     public async Task<long> AddPoll(string u,string q,string[] o)=>await AddPollInternal(u,q,string.Join(" | ",o));
     private async Task<long> AddPollInternal(string u,string q,string o){using var c=Open();using var x=c.CreateCommand();x.CommandText="INSERT INTO polls(user_id,question,options,created) VALUES($u,$q,$o,$d);SELECT last_insert_rowid();";P(x,"$u",u);P(x,"$q",q);P(x,"$o",o);P(x,"$d",DateTimeOffset.UtcNow.ToString("O"));return(long)(await x.ExecuteScalarAsync()??0);}

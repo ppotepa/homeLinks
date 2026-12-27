@@ -53,7 +53,9 @@ configure_jackett_flaresolverr() {
     fail "Could not read Jackett server config through the local UI API."
   fi
 
-  sed -i -E 's#"FlareSolverrUrl"[[:space:]]*:[[:space:]]*(null|"[^"]*")#"FlareSolverrUrl":"http://flaresolverr:8191"#' "$server_config_file"
+  sed -i -E 's#"(flaresolverrurl)"[[:space:]]*:[[:space:]]*(null|"[^"]*")#"\1":"http://flaresolverr:8191"#I' "$server_config_file"
+  grep -q '"http://flaresolverr:8191"' "$server_config_file" \
+    || fail "Jackett server config has no FlareSolverr URL field."
 
   status="$(curl -sS -o "$response_file" -w '%{http_code}' -b "$cookie_file" \
     -H 'Content-Type: application/json' \

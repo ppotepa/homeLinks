@@ -92,6 +92,8 @@ public sealed class DownloadJobMonitor : IDisposable
                         var error = row.TryGetValue("error", out var errorValue) ? errorValue?.ToString() : null;
 
                         if (job.Status == nextStatus
+                            && Math.Abs(job.Progress - nextProgress) < 0.0001
+                            && job.Metadata?.GetValueOrDefault("DownloadStage") == status
                             && (nextStatus != JobStatus.Failed || string.Equals(job.Error, error, StringComparison.Ordinal)))
                         {
                             continue;
@@ -102,9 +104,7 @@ public sealed class DownloadJobMonitor : IDisposable
                             Status = nextStatus,
                             Progress = nextProgress,
                             Error = nextStatus == JobStatus.Failed ? error : current.Error,
-                            Metadata = nextStatus == JobStatus.Succeeded
-                                ? MergeArtifactMetadata(current.Metadata, row)
-                                : current.Metadata
+                            Metadata = MergeDownloadMetadata(current.Metadata, row, status, nextStatus)
                         });
                     }
                 }
@@ -127,6 +127,15 @@ public sealed class DownloadJobMonitor : IDisposable
                 break;
             }
         }
+    }
+
+    private static Dictionary<string, string> MergeDownloadMetadata(
+        Dictionary<string, string>? metadata, IReadOnlyDictionary<string, object?> row, string status, JobStatus nextStatus)
+    {
+        var result = metadata is null ? new Dictionary<string, string>() : new Dictionary<string, string>(metadata);
+        result["DownloadStage"] = status;
+        if (row.TryGetValue("name", out var name) && name?.ToString() is { Length: > 0 } text) result["Name"] = text;
+        return nextStatus == JobStatus.Succeeded ? MergeArtifactMetadata(result, row) ?? result : result;
     }
 
     private static Dictionary<string, string>? MergeArtifactMetadata(

@@ -41,7 +41,7 @@ public sealed class TorrentSearchHandler : ICapabilityHandler
             return new CapabilityResult(
                 Success: true,
                 Data: SearchResultsBuilder.BuildPageData(query, mapped, page: 0),
-                Message: $"Found {directResults.Count} torrent result(s)",
+                Message: $"Znalezione torrenty: {directResults.Count}",
                 IsDryRun: context.IsDryRun);
         }
 
@@ -54,7 +54,7 @@ public sealed class TorrentSearchHandler : ICapabilityHandler
         return new CapabilityResult(
             Success: true,
             Data: pageData,
-            Message: $"Found {results.Items.Count} torrent result(s)",
+            Message: $"Znalezione torrenty: {results.Items.Count}",
             IsDryRun: context.IsDryRun);
     }
 
@@ -169,7 +169,7 @@ internal static class TorrentControl
 
         return new CapabilityResult(
             Success: true,
-            Message: $"Torrent {command} applied",
+            Message: command switch { "pause" => "Wstrzymano torrent.", "resume" => "Wznowiono torrent.", "delete" => "Usunięto torrent.", _ => $"Torrent: {command}" },
             Data: new Dictionary<string, object?> { ["hash"] = hash, ["command"] = command });
     }
 

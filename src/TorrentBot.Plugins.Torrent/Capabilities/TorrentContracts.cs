@@ -40,7 +40,7 @@ internal static class TorrentContracts
         Risk: RiskLevel.ConfirmationRequired,
         UserInteractions: new UserInteractionSpec(
             RequiresConfirmation: true,
-            ConfirmationMessage: "Start download for selected torrent?",
+            ConfirmationMessage: "Pobrać wybrany torrent?",
             ExpectedResponseTypes: ["confirm", "cancel"]),
         ResponseSpec: new ResponseConstructionSpec("download_started", SelectedKey: "selected"),
         Continuations:

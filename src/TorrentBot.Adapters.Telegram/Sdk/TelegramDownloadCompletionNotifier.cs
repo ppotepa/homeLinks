@@ -20,14 +20,44 @@ public sealed class TelegramDownloadCompletionNotifier : IDownloadCompletionNoti
 
     public void Notify(DownloadCompletedEvent completedEvent)
     {
-        if (!long.TryParse(completedEvent.ChatId, out var chatId)
-            || string.IsNullOrWhiteSpace(completedEvent.ArtifactPath)
-            || !File.Exists(completedEvent.ArtifactPath))
+        if (!long.TryParse(completedEvent.ChatId, out var chatId))
         {
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(completedEvent.ArtifactPath)
+            || !File.Exists(completedEvent.ArtifactPath))
+        {
+            if (!string.IsNullOrWhiteSpace(completedEvent.Error))
+            {
+                _ = SendFailureAsync(chatId, completedEvent.Error, CancellationToken.None);
+            }
+            else if (Directory.Exists(completedEvent.ArtifactPath))
+            {
+                // A torrent with several files; Telegram cannot receive a folder.
+                _ = _messenger.SendTextAsync(chatId, $"Pobieranie zakończone: {completedEvent.ArtifactPath}");
+            }
+            return;
+        }
+
         _ = SendAsync(chatId, completedEvent, CancellationToken.None);
+    }
+
+    private async Task SendFailureAsync(long chatId, string error, CancellationToken ct)
+    {
+        try
+        {
+            var message = $"Pobieranie nie powiodło się:\n{error.Trim()}";
+            foreach (var part in SplitMessage(message, TelegramTextLimit))
+            {
+                await _messenger.SendTextAsync(chatId, part, ct: ct).ConfigureAwait(false);
+            }
+            Console.WriteLine("telegram-download-notification sent type=failure");
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Console.Error.WriteLine($"telegram-download-notification failure-send-failed type={exception.GetType().Name}: {exception.Message}");
+        }
     }
 
     private async Task SendAsync(long chatId, DownloadCompletedEvent completedEvent, CancellationToken ct)
@@ -143,6 +173,7 @@ public sealed class TelegramDownloadCompletionNotifier : IDownloadCompletionNoti
             {
                 await using var stream = File.OpenRead(path);
                 await _messenger.SendDocumentAsync(chatId, stream, fileName, ct).ConfigureAwait(false);
+                Console.WriteLine($"telegram-download-notification sent type=subtitles job={completedEvent.JobId} file={fileName} bytes={size}");
             }
             else
             {

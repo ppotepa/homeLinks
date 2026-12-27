@@ -42,6 +42,7 @@ public sealed class QBittorrentClient : IQBittorrentClient
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
+                ForgetExpiredSession(response);
                 _logger.LogWarning("qBittorrent list failed with status {StatusCode}", response.StatusCode);
                 return [];
             }
@@ -64,7 +65,8 @@ public sealed class QBittorrentClient : IQBittorrentClient
                     DownloadSpeed: GetPropertyOrDefaultDouble(item, "dlspeed"),
                     UploadSpeed: GetPropertyOrDefaultDouble(item, "upspeed"),
                     Category: GetPropertyOrDefault(item, "category") ?? string.Empty,
-                    Paused: string.Equals(GetPropertyOrDefault(item, "state"), "pausedDL", StringComparison.OrdinalIgnoreCase),
+                    Paused: string.Equals(GetPropertyOrDefault(item, "state"), "pausedDL", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(GetPropertyOrDefault(item, "state"), "stoppedDL", StringComparison.OrdinalIgnoreCase),
                     SavePath: GetPropertyOrDefault(item, "save_path") ?? string.Empty,
                     ContentPath: GetPropertyOrDefault(item, "content_path") ?? string.Empty))
                 .ToList();
@@ -102,8 +104,10 @@ public sealed class QBittorrentClient : IQBittorrentClient
 
         using var response = await _httpClient.PostAsync($"{_baseUrl}/api/v2/torrents/add", content, ct)
             .ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        // 409 means the torrent is already on the list.
+        if (!response.IsSuccessStatusCode && response.StatusCode != System.Net.HttpStatusCode.Conflict)
         {
+            ForgetExpiredSession(response);
             throw new InvalidOperationException($"qBittorrent add failed with status {response.StatusCode}.");
         }
 
@@ -117,7 +121,7 @@ public sealed class QBittorrentClient : IQBittorrentClient
             return;
         }
 
-        await PostFormAsync("/api/v2/torrents/pause", ("hashes", hash), ct).ConfigureAwait(false);
+        await PostRenamedAsync("/api/v2/torrents/stop", "/api/v2/torrents/pause", hash, ct).ConfigureAwait(false);
     }
 
     public async Task ResumeAsync(string hash, CancellationToken ct = default)
@@ -127,7 +131,7 @@ public sealed class QBittorrentClient : IQBittorrentClient
             return;
         }
 
-        await PostFormAsync("/api/v2/torrents/resume", ("hashes", hash), ct).ConfigureAwait(false);
+        await PostRenamedAsync("/api/v2/torrents/start", "/api/v2/torrents/resume", hash, ct).ConfigureAwait(false);
     }
 
     public async Task DeleteAsync(string hash, bool deleteFiles = false, CancellationToken ct = default)
@@ -175,17 +179,35 @@ public sealed class QBittorrentClient : IQBittorrentClient
         }
     }
 
-    private async Task PostFormAsync(string path, (string Key, string Value) field, CancellationToken ct) =>
-        await PostFormAsync(path, [field], ct).ConfigureAwait(false);
+    /// <summary>qBittorrent 5 renamed pause and resume; older versions answer 404 to the new names.</summary>
+    private async Task PostRenamedAsync(string path, string oldPath, string hash, CancellationToken ct)
+    {
+        if (await PostFormAsync(path, [("hashes", hash)], ct).ConfigureAwait(false) == System.Net.HttpStatusCode.NotFound)
+        {
+            await PostFormAsync(oldPath, [("hashes", hash)], ct).ConfigureAwait(false);
+        }
+    }
 
-    private async Task PostFormAsync(string path, IReadOnlyList<(string Key, string Value)> fields, CancellationToken ct)
+    private void ForgetExpiredSession(HttpResponseMessage response)
+    {
+        // The session ends when qBittorrent restarts; the next call signs in again.
+        if (response.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
+        {
+            _authenticated = false;
+        }
+    }
+
+    private async Task<System.Net.HttpStatusCode> PostFormAsync(string path, IReadOnlyList<(string Key, string Value)> fields, CancellationToken ct)
     {
         using var content = new FormUrlEncodedContent(fields.ToDictionary(f => f.Key, f => f.Value));
         using var response = await _httpClient.PostAsync($"{_baseUrl}{path}", content, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
+            ForgetExpiredSession(response);
             _logger.LogWarning("qBittorrent request to {Path} failed with status {StatusCode}", path, response.StatusCode);
         }
+
+        return response.StatusCode;
     }
 
     private static string? GetPropertyOrDefault(JsonElement element, string name) =>

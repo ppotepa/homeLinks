@@ -90,6 +90,31 @@ public sealed class MediaTranscriptionIntegrationTests
     }
 
     [Fact]
+    public async Task Smart_summary_reuses_a_saved_subtitle_without_fetching_media()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        using var fixture = new Fixture("{}", SpeakingTranscriber, summarizerScript: WorkingSummarizer);
+        var directory = Path.Combine(fixture.Library, "subtitles", "Online");
+        Directory.CreateDirectory(directory);
+        var source = Path.Combine(directory, "saved video.en.srt");
+        await File.WriteAllTextAsync(source, "1\n00:00:00,000 --> 00:00:01,000\nHello\n\n");
+        var status = await fixture.RunAsync(new DownloadStartRequest(
+            Provider: "media", SourceFile: Path.GetFileName(source), SummaryMode: "smart",
+            SummaryLanguage: "en", SummaryOffset: "1:00"));
+
+        Assert.Equal("completed", status);
+        Assert.False(File.Exists(fixture.CallsLog));
+        Assert.False(File.Exists(fixture.TranscriberLog));
+        Assert.Equal(source, fixture.LastRow["outputPath"]);
+        Assert.EndsWith(".smart.summary.txt", fixture.LastRow["summaryPath"]?.ToString(), StringComparison.Ordinal);
+        var arguments = await File.ReadAllTextAsync(fixture.SummarizerLog);
+        Assert.Contains("--mode smart", arguments, StringComparison.Ordinal);
+        Assert.Contains("--language en", arguments, StringComparison.Ordinal);
+        Assert.Contains("--offset 60 ", arguments, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Refused_summary_still_delivers_the_subtitles_and_says_why()
     {
         if (!OperatingSystem.IsLinux())
@@ -135,7 +160,9 @@ public sealed class MediaTranscriptionIntegrationTests
 
         Assert.Equal("completed", status);
         var calls = await File.ReadAllTextAsync(fixture.CallsLog);
-        Assert.Contains("--download-sections *01:00:00-01:00:10 -f ba/b", calls, StringComparison.Ordinal);
+        Assert.Contains("--download-sections *01:00:00-01:00:10 -f ba -S lang,abr:80", calls, StringComparison.Ordinal);
+        Assert.DoesNotContain("-f ba/b", calls, StringComparison.Ordinal);
+        Assert.DoesNotContain("--print", calls, StringComparison.Ordinal);
         var transcriberCall = await File.ReadAllTextAsync(fixture.TranscriberLog);
         Assert.Contains("--offset 3600 ", transcriberCall, StringComparison.Ordinal);
         Assert.Contains("--model small --fast-model base.en --english-model base.en ", transcriberCall, StringComparison.Ordinal);
@@ -143,6 +170,60 @@ public sealed class MediaTranscriptionIntegrationTests
         Assert.EndsWith("long vod [fixture].en.srt", subtitle, StringComparison.Ordinal);
         Assert.Contains("00:00:00,500 --> 00:00:01,500\nSPOKEN LINE", await File.ReadAllTextAsync(subtitle), StringComparison.Ordinal);
         Assert.Empty(Directory.EnumerateFiles(fixture.Temp, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task Long_youtube_with_original_captions_uses_only_the_cached_caption_request()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture(
+            """{"id":"fixture","title":"long talk","duration":9000,"subtitles":{},"automatic_captions":{"en-orig":[]},"formats":[{"vcodec":"none","acodec":"opus"}]}""",
+            SpeakingTranscriber, maxDurationSeconds: 30, writeCaption: true);
+        var status = await fixture.RunAsync(new DownloadStartRequest(
+            Provider: "media", Url: "https://www.youtube.com/watch?v=fixture", MediaFormat: "subtitles",
+            MediaSubtitles: "en,auto"));
+        Assert.Equal("completed", status);
+        var calls = await File.ReadAllLinesAsync(fixture.CallsLog);
+        Assert.Equal(2, calls.Length);
+        Assert.Contains("--sub-langs en-orig", calls[1], StringComparison.Ordinal);
+        Assert.Contains("--skip-download", calls[1], StringComparison.Ordinal);
+        Assert.Contains("--load-info-json", calls[1], StringComparison.Ordinal);
+        Assert.False(File.Exists(fixture.TranscriberLog));
+        Assert.EndsWith(".en.srt", fixture.LastRow["outputPath"]?.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Known_twitch_vod_without_captions_uses_audio_only()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture(
+            """{"id":"fixture","title":"stream","duration":30,"subtitles":{},"automatic_captions":{},"formats":[{"vcodec":"none","acodec":"mp4a"}]}""",
+            SpeakingTranscriber);
+        var status = await fixture.RunAsync(new DownloadStartRequest(
+            Provider: "media", Url: "https://www.twitch.tv/videos/123456", MediaFormat: "subtitles",
+            MediaSubtitles: "en,auto"));
+        Assert.Equal("completed", status);
+        var calls = await File.ReadAllTextAsync(fixture.CallsLog);
+        Assert.DoesNotContain("--write-subs", calls, StringComparison.Ordinal);
+        Assert.Contains("-f ba --print", calls, StringComparison.Ordinal);
+        Assert.Contains("-f ba -o", calls, StringComparison.Ordinal);
+        Assert.DoesNotContain("-f ba/b", calls, StringComparison.Ordinal);
+        Assert.Contains("--load-info-json", calls, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("en,auto,captions-only", """{"id":"fixture","title":"talk","duration":30,"subtitles":{},"automatic_captions":{},"formats":[{"vcodec":"none","acodec":"opus"}]}""")]
+    [InlineData("en,auto", """{"id":"fixture","title":"talk","duration":30,"subtitles":{},"automatic_captions":{},"formats":[{"vcodec":"h264","acodec":"aac"}]}""")]
+    public async Task Subtitle_requests_do_not_download_video_when_captions_or_audio_are_unavailable(string subtitles, string probe)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture(probe, SpeakingTranscriber);
+        var status = await fixture.RunAsync(new DownloadStartRequest(
+            Provider: "media", Url: "https://www.youtube.com/watch?v=fixture", MediaFormat: "subtitles",
+            MediaSubtitles: subtitles));
+        Assert.Equal("failed", status);
+        Assert.Single(await File.ReadAllLinesAsync(fixture.CallsLog));
+        Assert.False(File.Exists(fixture.TranscriberLog));
     }
 
     [Fact]
@@ -258,7 +339,8 @@ public sealed class MediaTranscriptionIntegrationTests
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), $"homelynx-transcribe-{Guid.NewGuid():N}");
 
-        public Fixture(string probeJson, string transcriberScript, int maxDurationSeconds = 14_400, string? summarizerScript = null)
+        public Fixture(string probeJson, string transcriberScript, int maxDurationSeconds = 14_400, string? summarizerScript = null,
+            bool writeCaption = false)
         {
             Directory.CreateDirectory(_root);
             var ytDlp = Path.Combine(_root, "yt-dlp");
@@ -275,6 +357,9 @@ public sealed class MediaTranscriptionIntegrationTests
                   exit 0
                 fi
                 if printf '%s\n' "$@" | grep -q -- '--skip-download'; then
+                  if [ "{{(writeCaption ? "yes" : "no")}}" = yes ]; then
+                    printf '1\n00:00:00,000 --> 00:00:01,000\nREADY CAPTION\n\n' > fixture.en-orig.srt
+                  fi
                   exit 0
                 fi
                 output=""

@@ -1,6 +1,7 @@
 using TorrentBot.Contracts.Capabilities;
 using TorrentBot.Contracts.Context;
 using TorrentBot.Contracts.Query;
+using TorrentBot.Engine.Files;
 
 namespace TorrentBot.Plugins.Media.Capabilities;
 
@@ -23,7 +24,21 @@ public sealed class MediaListHandler : ICapabilityHandler
                 ["media"] = result.Items,
                 ["count"] = result.Count
             },
-            Message: $"{result.Count} media file(s) found",
+            Message: Describe(context, result),
             IsDryRun: context.IsDryRun);
+    }
+
+    private static string Describe(CapabilityContext context, QueryResult result)
+    {
+        var root = Environment.GetEnvironmentVariable("TORRENTBOT_MEDIA_ROOT") ?? "/media";
+        var files = result.Items
+            .Select(item => item.GetValueOrDefault("path")?.ToString())
+            .Where(File.Exists)
+            .Select(path => new FileInfo(path!))
+            .OrderByDescending(file => file.LastWriteTimeUtc)
+            .ToList();
+        return files.Count > 0 && context.Engine.GetService<RecentFiles>() is { } recent
+            ? $"Biblioteka, od najnowszych ({files.Count}):\n{recent.Show(context.User.UserId, root, files)}"
+            : $"Pliki w bibliotece: {result.Count}";
     }
 }

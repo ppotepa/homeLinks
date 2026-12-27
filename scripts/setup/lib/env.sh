@@ -6,7 +6,9 @@ get_env_value() {
     return 0
   fi
 
-  grep -E "^${key}=" "$ENV_FILE" | tail -n 1 | cut -d '=' -f 2- || true
+  # Docker Compose accepts quoted values; the quotes are not part of the value.
+  grep -E "^${key}=" "$ENV_FILE" | tail -n 1 | cut -d '=' -f 2- \
+    | sed -E "s/^'(.*)'\$/\1/; s/^\"(.*)\"\$/\1/" || true
 }
 set_env_value() {
   local key="$1"
@@ -78,6 +80,12 @@ prompt_secret_env_value() {
 }
 ensure_telegram_tokens() {
   local main_token
+
+  # The terminal chat can run without Telegram.
+  if [ -n "$(get_env_value TORRENTBOT_CHAT_PASSWORD)" ] && [ -z "$(get_env_value TELEGRAM_BOT_TOKEN)" ]; then
+    log "Terminal chat is enabled and TELEGRAM_BOT_TOKEN is empty; running without Telegram."
+    return
+  fi
 
   prompt_secret_env_value TELEGRAM_BOT_TOKEN "Main Telegram bot token: " true
 

@@ -16,7 +16,7 @@ public sealed class DownloadStartHandler : ICapabilityHandler
         var url = GetString(parameters, "url");
         var magnet = GetString(parameters, "magnet");
         var requestedProvider = GetString(parameters, "provider");
-        var provider = requestedProvider is null
+        var provider = GetString(parameters, "sourceFile") is not null ? "media" : requestedProvider is null
             ? DetectProvider(url, magnet)
             : DownloaderProviderNormalizer.Normalize(requestedProvider);
         var startRequest = new DownloadStartRequest(
@@ -40,7 +40,11 @@ public sealed class DownloadStartHandler : ICapabilityHandler
             StoryboardImageFormat: GetString(parameters, "imageFormat"),
             StoryboardImageQuality: GetInt(parameters, "imageQuality"),
             StoryboardTimestamps: GetBool(parameters, "timestamps"),
-            OwnerUserId: context.Request.UserId);
+            OwnerUserId: context.Request.UserId,
+            SummaryMode: GetString(parameters, "summaryMode"),
+            SummaryLanguage: GetString(parameters, "summaryLanguage"),
+            SourceFile: ResolveListedFile(context, GetString(parameters, "sourceFile")),
+            SummaryOffset: GetString(parameters, "summaryOffset"));
 
         if (context.IsDryRun)
         {
@@ -90,10 +94,21 @@ public sealed class DownloadStartHandler : ICapabilityHandler
                 ["jobId"] = engineJobId,
                 ["processJobId"] = processJobId
             },
-            Message: $"Started {provider} download",
+            Message: provider == "media" && startRequest.SourceFile is not null
+                ? "Rozpoczęto streszczanie zapisanego SRT. Postęp: /jobs"
+                : provider == "media" && startRequest.MediaFormat is "srt" or "subtitles" or "subs"
+                    ? "Rozpoczęto pobieranie samych napisów. Postęp: /jobs"
+                    : $"Rozpoczęto pobieranie ({provider}). Postęp: /jobs",
             JobId: engineJobId,
             IsDryRun: false);
     }
+
+    /// <summary>Accepts a number from the last file list in place of a file name.</summary>
+    private static string? ResolveListedFile(CapabilityContext context, string? source) =>
+        int.TryParse(source, out var number)
+            ? context.Engine.GetService<TorrentBot.Engine.Files.RecentFiles>()?.Get(context.User.UserId, number)
+                ?? throw new ArgumentException($"Nie ma numeru {number} na ostatniej liście. Wpisz /files find .srt i podaj numer.")
+            : source;
 
     private static string? GetString(IReadOnlyDictionary<string, object?> parameters, string key) =>
         parameters.TryGetValue(key, out var value) ? value?.ToString() : null;

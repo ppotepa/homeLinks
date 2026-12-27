@@ -128,7 +128,10 @@ public sealed class DownloadProcessManager : IDownloadProcessManager
                 UpdateProcess(process.JobId, current => current with
                 {
                     Status = status.Status,
-                    Progress = status.Progress
+                    // qBittorrent counts to 100, jobs count to 1.
+                    Progress = process.Provider == "torrent" ? status.Progress / 100 : status.Progress,
+                    OutputPath = status.OutputPath,
+                    Error = status.Error
                 });
             }
             catch (KeyNotFoundException)
@@ -139,26 +142,34 @@ public sealed class DownloadProcessManager : IDownloadProcessManager
     }
 
     public IReadOnlyList<Dictionary<string, object?>> GetJobSnapshotRows() =>
-        _processes.Values
-            .Select(p => new Dictionary<string, object?>
-            {
-                ["id"] = p.JobId,
-                ["type"] = $"download.{p.Provider}",
-                ["status"] = p.Status,
-                ["progress"] = p.Progress,
-                ["name"] = p.Name,
-                ["provider"] = p.Provider,
-                ["downloadId"] = p.DownloadId,
-                ["outputPath"] = p.Provider.Equals("media", StringComparison.OrdinalIgnoreCase)
-                    ? _registry.Get("media") is Downloaders.MediaDownloader media
-                        ? media.GetSnapshotRows().FirstOrDefault(row => string.Equals(row["id"]?.ToString(), p.DownloadId, StringComparison.Ordinal))?.GetValueOrDefault("outputPath")
-                        : null
-                    : null,
-                ["ownerUserId"] = p.OwnerUserId,
-                ["traceId"] = p.TraceId,
-                ["createdAtUtc"] = p.CreatedAtUtc
-            })
-            .ToList();
+        _processes.Values.Select(ToJobSnapshotRow).ToList();
+
+    private Dictionary<string, object?> ToJobSnapshotRow(ManagedDownload process)
+    {
+        var mediaRow = process.Provider.Equals("media", StringComparison.OrdinalIgnoreCase)
+            && _registry.Get("media") is Downloaders.MediaDownloader media
+                ? media.GetSnapshotRows().FirstOrDefault(row => string.Equals(row["id"]?.ToString(), process.DownloadId, StringComparison.Ordinal))
+                : null;
+
+        return new Dictionary<string, object?>
+        {
+            ["id"] = process.JobId,
+            ["type"] = $"download.{process.Provider}",
+            ["status"] = process.Status,
+            ["progress"] = process.Progress,
+            ["name"] = process.Name,
+            ["provider"] = process.Provider,
+            ["downloadId"] = process.DownloadId,
+            ["outputPath"] = mediaRow?.GetValueOrDefault("outputPath") ?? process.OutputPath,
+            ["error"] = mediaRow?.GetValueOrDefault("error") ?? process.Error,
+            ["category"] = mediaRow?.GetValueOrDefault("category"),
+            ["summaryPath"] = mediaRow?.GetValueOrDefault("summaryPath"),
+            ["summaryError"] = mediaRow?.GetValueOrDefault("summaryError"),
+            ["ownerUserId"] = process.OwnerUserId,
+            ["traceId"] = process.TraceId,
+            ["createdAtUtc"] = process.CreatedAtUtc
+        };
+    }
 
     private void UpdateProcess(string jobId, Func<ManagedDownload, ManagedDownload> updater)
     {
@@ -192,7 +203,11 @@ public sealed class DownloadProcessManager : IDownloadProcessManager
             StoryboardImageFormat: GetString(dict, "imageFormat"),
             StoryboardImageQuality: GetInt(dict, "imageQuality"),
             StoryboardTimestamps: GetBool(dict, "timestamps"),
-            OwnerUserId: GetString(dict, "ownerUserId")),
+            OwnerUserId: GetString(dict, "ownerUserId"),
+            SummaryMode: GetString(dict, "summaryMode"),
+            SummaryLanguage: GetString(dict, "summaryLanguage"),
+            SourceFile: GetString(dict, "sourceFile"),
+            SummaryOffset: GetString(dict, "summaryOffset")),
         _ => throw new ArgumentException("Unsupported download start payload.", nameof(startPayload))
     };
 
@@ -218,7 +233,9 @@ public sealed class DownloadProcessManager : IDownloadProcessManager
         double Progress,
         string OwnerUserId,
         string TraceId,
-        DateTimeOffset CreatedAtUtc)
+        DateTimeOffset CreatedAtUtc,
+        string? OutputPath = null,
+        string? Error = null)
     {
         public Dictionary<string, object?> ToDownloadRow() => new()
         {
