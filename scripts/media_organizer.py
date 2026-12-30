@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Homelynx media organizer.
+"""homeLinks media organizer.
 
 Scans completed downloads and creates a dry-run/apply plan that links/copies/moves
 items into a Jellyfin-friendly media library structure using deterministic rules.
@@ -299,7 +299,7 @@ def parse_args() -> argparse.Namespace:
             env_arg = ".env"
     load_dotenv(Path(env_arg or ".env"))
 
-    parser = argparse.ArgumentParser(description="Organize completed downloads into a Homelynx media library.")
+    parser = argparse.ArgumentParser(description="Organize completed downloads into a homeLinks media library.")
     parser.add_argument("--source", default=os.getenv("MEDIA_ORGANIZER_SOURCE") or os.getenv("COMPLETED_HOST_PATH") or "")
     parser.add_argument("--library", default=os.getenv("MEDIA_LIBRARY_PATH", "/home/ppotepa/mediaserver"))
     parser.add_argument("--mode", choices=["hardlink", "copy", "move"], default=os.getenv("MEDIA_ORGANIZER_MODE", "hardlink"))

@@ -54,7 +54,7 @@ public sealed class TerminalChatServerTests : IAsyncLifetime
         for (var attempt = 0; attempt < 3; attempt++) await client.SendAsync("zle");
         await client.SendAsync("/ping");
         var output = await client.ReadToEndAsync();
-        Assert.DoesNotContain("Homelynx", output);
+        Assert.DoesNotContain("homeLinks", output);
         Assert.DoesNotContain("pong", output, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -163,7 +163,7 @@ public sealed class TerminalChatServerTests : IAsyncLifetime
     {
         var client = await Client.ConnectAsync(_server.Port, _stop.Token);
         await client.SendAsync("sekret");
-        await client.ReadUntilAsync("Homelynx");
+        await client.ReadUntilAsync("homeLinks");
         return client;
     }
 

@@ -68,7 +68,7 @@ public sealed class TerminalChatServer(TelegramProductionAdapter adapter, Termin
                 var session = new TelnetSession(stream, stream, UseReachableAddress(client));
                 if (!await LogInAsync(session, ct).ConfigureAwait(false)) return;
 
-                await session.WriteAsync($"Homelynx. /help pokazuje polecenia. {Hint}", ct).ConfigureAwait(false);
+                await session.WriteAsync($"homeLinks. /help pokazuje polecenia. {Hint}", ct).ConfigureAwait(false);
                 await ChatAsync(session, ct).ConfigureAwait(false);
             }
         }

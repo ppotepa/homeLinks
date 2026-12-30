@@ -1,4 +1,4 @@
-# Homelynx documentation
+# homeLinks documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — runtime boundaries and project responsibilities.
 - [ENGINE.md](ENGINE.md) — invocation, capability execution, ACL, confirmation and state.

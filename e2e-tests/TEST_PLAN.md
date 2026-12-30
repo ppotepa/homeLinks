@@ -2,7 +2,7 @@
 
 ## Contract
 
-Homelynx accepts explicit slash commands through Telegram and the corresponding explicit CLI command path. Free-form natural-language requests are out of scope and must not invoke capabilities.
+homeLinks accepts explicit slash commands through Telegram and the corresponding explicit CLI command path. Free-form natural-language requests are out of scope and must not invoke capabilities.
 
 ## Core scenarios
 

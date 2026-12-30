@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Detect, optionally install, and configure native OpenCode for Homelynx."""
+"""Detect, optionally install, and configure native OpenCode for homeLinks."""
 
 import argparse
 import getpass
@@ -108,7 +108,7 @@ def linux_service(binary):
         return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%').replace('$', '$$') + '"'
 
     command = " ".join(map(quote, [sys.executable, SERVER, "--socket", socket_path, "--opencode", binary]))
-    unit.write_text("[Unit]\nDescription=Homelynx native OpenCode summary service\n\n"
+    unit.write_text("[Unit]\nDescription=homeLinks native OpenCode summary service\n\n"
                     "[Service]\nType=simple\nExecStart=" + command + "\n"
                     "Restart=on-failure\nRestartSec=2\n\n[Install]\nWantedBy=default.target\n", encoding="utf-8")
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)

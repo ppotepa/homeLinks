@@ -104,7 +104,7 @@ internal static class LocationTools
         var centerX = (minX + maxX) / 2; var centerY = (minY + maxY) / 2;
         var topLeftX = centerX * tileSize - width / 2; var topLeftY = centerY * tileSize - height / 2;
         using var image = new Image<Rgba32>(width, height, new Rgba32(235, 235, 235));
-        using var client = new HttpClient(); client.DefaultRequestHeaders.UserAgent.ParseAdd("Homelynx/1.0 (+https://github.com/homelynx)");
+        using var client = new HttpClient(); client.DefaultRequestHeaders.UserAgent.ParseAdd("homeLinks/1.0 (+https://github.com/ppotepa/homeLinks)");
         var tileTemplate = Environment.GetEnvironmentVariable("TORRENTBOT_MAP_TILE_URL")?.Trim();
         if (string.IsNullOrWhiteSpace(tileTemplate)) tileTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
         var cacheRoot = Environment.GetEnvironmentVariable("TORRENTBOT_MAP_TILE_CACHE")?.Trim();

@@ -1,4 +1,4 @@
-# Homelynx E2E tests
+# homeLinks E2E tests
 
 The E2E suite validates the explicit command surface exposed by CLI and Telegram. Natural-language command interpretation is intentionally not supported.
 

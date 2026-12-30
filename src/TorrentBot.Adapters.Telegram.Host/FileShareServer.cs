@@ -136,7 +136,7 @@ public static class FileShareServer
         </style></head><body><h1>{{title}}</h1>{{body}}</body></html>
         """;
 
-    private static readonly string UploadPage = Page("Wyślij pliki do Homelynx", """
+    private static readonly string UploadPage = Page("Wyślij pliki do homeLinks", """
         <label id="drop">Przeciągnij pliki tutaj albo kliknij, żeby wybrać<input id="pick" type="file" multiple hidden></label><ul id="list"></ul>
         <script>
         const drop=document.getElementById('drop'),pick=document.getElementById('pick'),list=document.getElementById('list');

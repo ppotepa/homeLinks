@@ -1,6 +1,6 @@
 # Query
 
-Homelynx contains a structured, read-only query subsystem backed by DuckDB.
+homeLinks contains a structured, read-only query subsystem backed by DuckDB.
 
 The Query plugin exposes `query.execute`. It accepts a validated query specification and runs it against registered snapshot sources. This functionality is independent of Telegram command interpretation and is retained because it provides useful diagnostics and automation over structured runtime data.
 

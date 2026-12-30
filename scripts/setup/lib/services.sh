@@ -38,7 +38,7 @@ recreate_containers_for_reinstall() {
     return
   fi
 
-  log "Reinstall mode enabled: recreating Homelynx compose stack without deleting data directories."
+  log "Reinstall mode enabled: recreating homeLinks compose stack without deleting data directories."
   compose down --remove-orphans || warn "docker compose down returned a non-zero status; continuing with setup."
 }
 start_backend_services() {
@@ -49,7 +49,7 @@ start_backend_services() {
   jellyfin_enabled="$(get_env_value JELLYFIN_ENABLED)"
   jellyfin_port="$(get_env_value JELLYFIN_PORT)"
   jellyfin_port="${jellyfin_port:-8096}"
-  log "Starting qBittorrent, Jackett, FlareSolverr, Jellyfin and Homelynx bot services."
+  log "Starting qBittorrent, Jackett, FlareSolverr, Jellyfin and homeLinks bot services."
   services=(qbittorrent jackett flaresolverr)
   if is_truthy "$jellyfin_enabled"; then
     services+=(jellyfin)
@@ -65,6 +65,6 @@ start_backend_services() {
 start_bot() {
   local services=(homelynx-bot)
 
-  log "Building and starting Homelynx bot container: ${services[*]}."
+  log "Building and starting homeLinks bot container: ${services[*]}."
   compose up -d --build "${services[@]}"
 }

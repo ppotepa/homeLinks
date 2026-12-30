@@ -1,5 +1,5 @@
 /*
- * Homelynx Furnace renderer adapter
+ * homeLinks Furnace renderer adapter
  * Copyright (C) 2026 Homelynx contributors
  *
  * This file is distributed under GPL-2.0-or-later because it is linked with
@@ -135,7 +135,7 @@ static DivSample* makeSample(int voice, const std::string& patch) {
   const bool percussion = isPercussionPatch(patch);
   const int count = snesSampleLength(patch);
   DivSample* sample = new DivSample();
-  sample->name = "Homelynx SNES patch " + patch;
+  sample->name = "homeLinks SNES patch " + patch;
   sample->depth = DIV_SAMPLE_DEPTH_16BIT;
   sample->centerRate = 16744;
   sample->loop = !percussion;
@@ -348,7 +348,7 @@ static void configureFmPatch(DivInstrument* instrument, const std::string& patch
 static DivSample* makeDpcmSample(const std::string& patch) {
   const int count = patch == "kick" ? 1024 : 768;
   auto* sample = new DivSample();
-  sample->name = "Homelynx NES DPCM " + patch;
+  sample->name = "homeLinks NES DPCM " + patch;
   sample->depth = DIV_SAMPLE_DEPTH_1BIT_DPCM;
   sample->centerRate = patch == "kick" ? 4181 : 8363;
   sample->loop = false;
@@ -402,7 +402,7 @@ static void configureInstruments(DivEngine& engine, const std::string& chip, con
     if (created != instrumentId) throw std::runtime_error("Furnace instrument catalog index is not dense");
     DivInstrument* instrument = engine.song.ins[created];
     instrument->type = instrumentType;
-    instrument->name = "Homelynx " + patch + " " + std::to_string(instrumentId);
+    instrument->name = "homeLinks " + patch + " " + std::to_string(instrumentId);
 
     if (chip == "gb" || chip == "gbc" || chip == "gameboy") {
       instrument->gb.envVol = 15;
@@ -763,8 +763,8 @@ static CompileStats fillSong(DivEngine& engine, const json& request) {
     }
   }
 
-  engine.song.name = "Homelynx chiptune";
-  engine.song.author = "Homelynx";
+  engine.song.name = "homeLinks chiptune";
+  engine.song.author = "homeLinks";
   engine.calcSongTimestamps();
   engine.syncReset();
   return stats;

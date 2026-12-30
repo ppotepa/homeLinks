@@ -2,7 +2,7 @@
 
 ## Runtime flow
 
-Homelynx is command-driven. Telegram and CLI adapters convert explicit user commands into an `Invocation`. Command routing resolves the target capability. `InvocationPipeline` calls `EngineHost.SubmitAsync`, which applies registry lookup, ACL, confirmation and execution rules. The capability handler calls the required integration and the result is converted into response artifacts for the originating adapter.
+homeLinks is command-driven. Telegram and CLI adapters convert explicit user commands into an `Invocation`. Command routing resolves the target capability. `InvocationPipeline` calls `EngineHost.SubmitAsync`, which applies registry lookup, ACL, confirmation and execution rules. The capability handler calls the required integration and the result is converted into response artifacts for the originating adapter.
 
 ```text
 Telegram / CLI

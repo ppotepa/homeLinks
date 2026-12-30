@@ -165,7 +165,7 @@ DNS_EOF
 
   cat > "$service_tmp" <<SERVICE_EOF
 [Unit]
-Description=Homelynx ZeroTier DNS
+Description=homeLinks ZeroTier DNS
 After=network-online.target zerotier-one.service
 Wants=network-online.target
 Requires=zerotier-one.service

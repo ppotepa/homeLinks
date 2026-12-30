@@ -63,7 +63,7 @@ ensure_sudo_context() {
   fi
 
   if ! can_use_sudo; then
-    fail "sudo is required for Homelynx install (ZeroTier, systemd, optional packages). Install sudo or run ./install.sh as root."
+    fail "sudo is required for homeLinks install (ZeroTier, systemd, optional packages). Install sudo or run ./install.sh as root."
   fi
 
   if sudo_session_valid; then

@@ -2,7 +2,7 @@
 
 ## Interfaces
 
-Homelynx exposes explicit Telegram slash commands and an explicit CLI capability interface. Plain chat text is not converted into commands. An optional password-protected telnet chat runs the Telegram adapter with a terminal in place of the Telegram client, so both offer the same commands; see the README.
+homeLinks exposes explicit Telegram slash commands and an explicit CLI capability interface. Plain chat text is not converted into commands. An optional password-protected telnet chat runs the Telegram adapter with a terminal in place of the Telegram client, so both offer the same commands; see the README.
 
 ## Torrent and download workflow
 

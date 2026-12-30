@@ -94,7 +94,7 @@ fi
 
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo -e "${BLUE}🚀 Homelynx E2E Test Runner${NC}"
+echo -e "${BLUE}🚀 homeLinks E2E Test Runner${NC}"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
@@ -174,7 +174,7 @@ generate_html_report() {
     </style>
 </head>
 <body>
-    <h1>Homelynx E2E Test Results</h1>
+    <h1>homeLinks E2E Test Results</h1>
     <div class="summary">
         <h2>Summary</h2>
         <p>Total: $TOTAL</p>

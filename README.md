@@ -1,8 +1,8 @@
-# Homelynx
+# homeLinks
 
-Homelynx is a .NET 8 homelab media-control application with explicit Telegram and CLI commands.
+homeLinks is a .NET 8 homelab media-control application with explicit Telegram and CLI commands.
 
-Core flow:
+## How commands run
 
 `Telegram / CLI → command routing → capability registry → handler → integration → response`
 
@@ -10,17 +10,31 @@ There is no natural-language command planner. User actions are explicit commands
 
 ## Services
 
-The Docker stack contains the Homelynx bot plus qBittorrent, Jackett, FlareSolverr and Jellyfin. TTS is optional and can be provided by an external HTTP service through `TORRENTBOT_TTS_URL`; it is not started by the default compose stack.
+The Docker stack contains the homeLinks bot plus qBittorrent, Jackett, FlareSolverr and Jellyfin. TTS is optional and can be provided by an external HTTP service through `TORRENTBOT_TTS_URL`; it is not started by the default compose stack.
 
 ## Install
 
+Clone the repository and run the installer from its root directory.
+
 ```bash
+git clone https://github.com/ppotepa/homeLinks.git
+cd homeLinks
 ./install.sh
 ```
 
 Docker must be available. Some host setup performed by the installer can require elevated privileges.
 
-Reinstall without intentionally wiping application data:
+### Existing installations
+
+The GitHub repository was renamed from `ppotepa/homelynX` to `ppotepa/homeLinks`. If you cloned it over HTTPS, update the remote in your existing checkout.
+
+```bash
+git remote set-url origin https://github.com/ppotepa/homeLinks.git
+```
+
+Keep your current directory, `.env` and data paths. The Docker Compose service is still `homelynx-bot`. Existing `HOMELYNX_*` and `TORRENTBOT_*` settings continue to work. The repository rename requires no reinstall.
+
+To rebuild the stack while keeping the data directories, run the installer in reinstall mode.
 
 ```bash
 ./install.sh --reinstall
@@ -150,7 +164,7 @@ docker compose up -d --build --no-deps homelynx-bot
 
 The OpenCode installer on either host supports `--check`, `--yes`,
 `--no-download` and `--container`. It checks the user's usual installation,
-PATH and the Homelynx-managed location. If approved, it downloads OpenCode
+PATH and the location managed by homeLinks. If approved, it downloads OpenCode
 2.4.5 from the [official release](https://github.com/anomalyco/opencode/releases/tag/v2.4.5),
 verifies its SHA-256 checksum and installs it in the user's data directory.
 On Linux the service uses systemd and a restricted Unix socket; on Windows it
@@ -158,7 +172,7 @@ uses a user logon task and a shared queue under `data/opencode-host-queue`.
 `/health` reports the host executable's version and path. Authenticate providers
 on the host when this backend is enabled. Free remote model quotas still apply.
 The Windows script configures OpenCode for Docker Compose; the rest of the
-Homelynx stack must already be configured.
+homeLinks stack must already be configured.
 
 Generate a timestamped contact sheet directly from a video URL with `storyboard`:
 
@@ -226,7 +240,7 @@ Job cancellation is idempotent and process-aware: cancelling a download calls th
 ## Project layout
 
 ```text
-homelynX/
+homeLinks/
 ├── install.sh
 ├── docker-compose.yaml
 ├── Dockerfile
